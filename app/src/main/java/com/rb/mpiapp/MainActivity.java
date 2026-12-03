@@ -8,6 +8,7 @@ import android.graphics.Color;
 import android.graphics.drawable.Drawable;
 import android.graphics.drawable.GradientDrawable;
 import android.net.Uri;
+import android.net.http.SslError;
 import android.os.Bundle;
 import android.os.Environment;
 import android.os.Handler;
@@ -22,11 +23,13 @@ import android.view.ViewGroup;
 import android.view.inputmethod.InputMethodManager;
 import android.webkit.ClientCertRequest;
 import android.webkit.CookieManager;
+import android.webkit.SslErrorHandler;
 import android.webkit.URLUtil;
 import android.webkit.ValueCallback;
 import android.webkit.WebChromeClient;
 import android.webkit.WebResourceError;
 import android.webkit.WebResourceRequest;
+import android.webkit.WebResourceResponse;
 import android.webkit.WebSettings;
 import android.webkit.WebStorage;
 import android.webkit.WebView;
@@ -40,6 +43,7 @@ import android.widget.Toast;
 import androidx.activity.OnBackPressedCallback;
 import androidx.activity.result.ActivityResultLauncher;
 import androidx.activity.result.contract.ActivityResultContracts;
+import androidx.appcompat.app.AlertDialog;
 import androidx.appcompat.app.AppCompatActivity;
 import androidx.appcompat.widget.Toolbar;
 import androidx.core.content.ContextCompat;
@@ -91,6 +95,8 @@ public class MainActivity extends AppCompatActivity {
     private long phaseStart = System.currentTimeMillis();
     private String pageTitle = "";
     private String loadError = "";
+    private boolean sslAllowed = false;
+    private boolean sslDialogOpen = false;
     private final CardAdapter cardAdapter = new CardAdapter();
 
     private ValueCallback<Uri[]> filePathCb;
@@ -268,6 +274,71 @@ public class MainActivity extends AppCompatActivity {
                 }
             }
 
+            @Override
+            public void onReceivedHttpError(WebView v, WebResourceRequest r, WebResourceResponse e) {
+                if (r.isForMainFrame() && e.getStatusCode() >= 400) {
+                    loadError = "The server replied with HTTP " + e.getStatusCode() + ".";
+                }
+            }
+
+            // The phone doesn't fully trust the site's security certificate. Ask before going on.
+            @Override
+            public void onReceivedSslError(WebView v, SslErrorHandler handler, SslError err) {
+                String host = Uri.parse(err.getUrl()).getHost();
+                boolean ours = host != null && host.endsWith("iemop.ph");
+                String why;
+                switch (err.getPrimaryError()) {
+                    case SslError.SSL_UNTRUSTED:
+                        why = "its certificate issuer isn't trusted by this phone";
+                        break;
+                    case SslError.SSL_EXPIRED:
+                        why = "its certificate has expired";
+                        break;
+                    case SslError.SSL_IDMISMATCH:
+                        why = "its certificate is for a different site name";
+                        break;
+                    case SslError.SSL_NOTYETVALID:
+                        why = "its certificate isn't valid yet";
+                        break;
+                    case SslError.SSL_DATE_INVALID:
+                        why = "its certificate date is invalid (check the phone's date and time)";
+                        break;
+                    default:
+                        why = "its certificate could not be verified";
+                        break;
+                }
+                loadError = "Security certificate problem: " + why + ".";
+                if (!ours) {
+                    handler.cancel();
+                    return;
+                }
+                if (sslAllowed) {
+                    handler.proceed();
+                    return;
+                }
+                if (sslDialogOpen) {
+                    handler.cancel();
+                    return;
+                }
+                sslDialogOpen = true;
+                new AlertDialog.Builder(MainActivity.this)
+                        .setTitle("Security warning")
+                        .setMessage(host + " can't be verified: " + why
+                                + ".\n\nOnly continue if you are on a trusted network and this is your organization's site.")
+                        .setCancelable(false)
+                        .setPositiveButton("Continue", (d, w) -> {
+                            sslDialogOpen = false;
+                            sslAllowed = true;
+                            handler.proceed();
+                            h.postDelayed(() -> web.reload(), 400);
+                        })
+                        .setNegativeButton("Cancel", (d, w) -> {
+                            sslDialogOpen = false;
+                            handler.cancel();
+                        })
+                        .show();
+            }
+
             // The site asks for the digital certificate installed on this phone.
             @Override
             public void onReceivedClientCertRequest(WebView v, ClientCertRequest req) {
@@ -411,7 +482,7 @@ public class MainActivity extends AppCompatActivity {
         js("__mpi.login(" + JSONObject.quote(u) + "," + JSONObject.quote(p) + ")", o -> {
             if (o == null || !o.optBoolean("ok")) {
                 showLoginForm(loadError.isEmpty()
-                        ? "The sign-in page isn't ready. Try again, or use website login."
+                        ? "The sign-in page isn't ready (nothing loaded). Tap Login to retry, or use website login to see what the site shows."
                         : loadError + " Use website login to pick your certificate.");
                 web.loadUrl(BASE);
                 return;
