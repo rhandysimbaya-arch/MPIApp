@@ -137,6 +137,19 @@
                     android:padding="24dp">
 
                     <ImageView
+                        android:id="@+id/btnGear"
+                        android:layout_width="40dp"
+                        android:layout_height="40dp"
+                        android:layout_gravity="end"
+                        android:layout_marginTop="-12dp"
+                        android:layout_marginEnd="-12dp"
+                        android:layout_marginBottom="-28dp"
+                        android:background="?attr/selectableItemBackgroundBorderless"
+                        android:contentDescription="Settings"
+                        android:padding="8dp"
+                        android:src="@drawable/ic_settings" />
+
+                    <ImageView
                         android:layout_width="match_parent"
                         android:layout_height="130dp"
                         android:adjustViewBounds="true"
@@ -281,6 +294,7 @@
 
                         <TextView
                             android:id="@+id/tvWebLogin"
+                            android:visibility="gone"
                             android:layout_width="match_parent"
                             android:layout_height="wrap_content"
                             android:layout_marginTop="16dp"
@@ -292,6 +306,7 @@
 
                         <TextView
                             android:id="@+id/tvTest"
+                            android:visibility="gone"
                             android:layout_width="match_parent"
                             android:layout_height="wrap_content"
                             android:gravity="center"
@@ -301,6 +316,7 @@
 
                         <TextView
                             android:id="@+id/tvCert"
+                            android:visibility="gone"
                             android:layout_width="match_parent"
                             android:layout_height="wrap_content"
                             android:gravity="center"

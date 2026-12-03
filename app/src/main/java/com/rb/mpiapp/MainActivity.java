@@ -718,6 +718,18 @@ public class MainActivity extends AppCompatActivity {
         btnLogin = findViewById(R.id.btnLogin);
         btnLogin.setOnClickListener(v -> doLogin());
         findViewById(R.id.tvWebLogin).setOnClickListener(v -> useWebLogin());
+        findViewById(R.id.btnGear).setOnClickListener(v -> {
+            androidx.appcompat.widget.PopupMenu pm = new androidx.appcompat.widget.PopupMenu(this, v);
+            pm.getMenu().add(0, 1, 0, "Use website login instead");
+            pm.getMenu().add(0, 2, 1, "Test connection");
+            pm.getMenu().add(0, 3, 2, "Install my digital certificate (.p12 / .pfx)");
+            pm.setOnMenuItemClickListener(it -> {
+                int id = it.getItemId();
+                findViewById(id == 1 ? R.id.tvWebLogin : id == 2 ? R.id.tvTest : R.id.tvCert).performClick();
+                return true;
+            });
+            pm.show();
+        });
         findViewById(R.id.tvTest).setOnClickListener(v -> runTest());
         findViewById(R.id.tvCert).setOnClickListener(v -> {
             toast("Choose your certificate file (.p12 or .pfx)");
