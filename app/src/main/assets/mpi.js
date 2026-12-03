@@ -267,9 +267,16 @@
       var want = norm(col), ds = docs();
       function press(el) {
         var w = el.ownerDocument.defaultView || window;
+        if (el.focus) el.focus();
         ['keydown', 'keypress', 'keyup'].forEach(function (n) {
-          el.dispatchEvent(new w.KeyboardEvent(n, { bubbles: true, key: 'Enter', code: 'Enter', keyCode: 13, which: 13 }));
+          var e = new w.KeyboardEvent(n, { bubbles: true, cancelable: true, key: 'Enter', code: 'Enter', keyCode: 13, which: 13, charCode: n === 'keypress' ? 13 : 0 });
+          // Chrome ignores keyCode/which in the constructor; the site's handlers read them.
+          try { Object.defineProperty(e, 'keyCode', { get: function () { return 13; } }); } catch (x) {}
+          try { Object.defineProperty(e, 'which', { get: function () { return 13; } }); } catch (x) {}
+          if (n === 'keypress') { try { Object.defineProperty(e, 'charCode', { get: function () { return 13; } }); } catch (x) {} }
+          el.dispatchEvent(e);
         });
+        el.dispatchEvent(new w.Event('change', { bubbles: true }));
       }
       function clickBtn(scope, re) {
         var bs = scope.querySelectorAll('button,input[type=button],input[type=submit],.dijitButton,[role=button],a,span');
@@ -389,6 +396,11 @@
         });
         if (lab) out.push('label html: ' + short((lab.parentElement || lab).outerHTML, 400));
       }
+      try {
+        var g = JSON.parse(self.grid());
+        out.unshift('grid: ok=' + g.ok + ' heads=' + JSON.stringify(g.heads || []).substring(0, 120) + ' rows=' + (g.rows ? g.rows.length : 0)
+          + (g.rows && g.rows[0] ? ' first=' + JSON.stringify(g.rows[0]).substring(0, 140) : ''));
+      } catch (e) { out.unshift('grid err ' + e); }
       return JSON.stringify({ ok: true, text: out.slice(0, 40).join('\n') });
     },
 
@@ -437,12 +449,14 @@
       for (var k = 0; k < ds.length; k++) {
         var ts = ds[k].querySelectorAll('table');
         for (var i = 0; i < ts.length; i++) {
-          var rows = ts[i].querySelectorAll('tr').length;
+          var rows = [].filter.call(ts[i].querySelectorAll('tr'), function (tr) {
+            return tr.querySelectorAll('td').length >= 2 && !tr.querySelector('input,select');
+          }).length;
           if (rows > bestRows && vis(ts[i]) && !ts[i].querySelector('table')) { best = ts[i]; bestRows = rows; }
         }
       }
       if (!best) return JSON.stringify({ ok: false });
-      var trs = [].slice.call(best.querySelectorAll('tr'));
+      var trs = [].slice.call(best.querySelectorAll('tr')).filter(function (tr) { return !tr.querySelector('input,select'); });
       function cells(tr) {
         return [].map.call(tr.querySelectorAll('th,td'), function (c) { return (c.innerText || '').replace(/\s+/g, ' ').trim(); });
       }
@@ -450,7 +464,7 @@
       var th = best.querySelectorAll('thead th');
       if (th.length) {
         heads = [].map.call(th, function (h) { return (h.innerText || '').replace(/\s+/g, ' ').trim(); });
-        body = [].slice.call(best.querySelectorAll('tbody tr')).map(function (tr) {
+        body = [].slice.call(best.querySelectorAll('tbody tr')).filter(function (tr) { return !tr.querySelector('input,select'); }).map(function (tr) {
           return [].map.call(tr.querySelectorAll('td'), function (c) { return (c.innerText || '').replace(/\s+/g, ' ').trim(); });
         });
       } else {
