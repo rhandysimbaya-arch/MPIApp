@@ -925,7 +925,16 @@ public class MainActivity extends AppCompatActivity {
     }
 
     private void enterReady() {
+        boolean wasReady = phase == Phase.READY;
         phase = Phase.READY;
+        if (!wasReady && prefs.getBoolean("autoLmp", true)) {
+            ev("auto-opening DIPC LMPs");
+            // give the site's main page a moment to build its menus
+            h.postDelayed(() -> {
+                if (phase == Phase.READY)
+                    goPath(new String[]{"Market Result", "DIPC Output Displays", "DIPC LMPs"}, true);
+            }, 2500);
+        }
         inPass.setText("");
         loginOverlay.setVisibility(View.GONE);
         show(Screen.WEB);
@@ -972,6 +981,10 @@ public class MainActivity extends AppCompatActivity {
         out.setIcon(tinted(R.drawable.ic_logout, Color.WHITE));
         out.setShowAsAction(MenuItem.SHOW_AS_ACTION_ALWAYS);
         m.add(0, 12, 2, "Change price node").setShowAsAction(MenuItem.SHOW_AS_ACTION_NEVER);
+        MenuItem auto = m.add(0, 13, 2, "Open LMPs after sign-in");
+        auto.setCheckable(true);
+        auto.setChecked(prefs.getBoolean("autoLmp", true));
+        auto.setShowAsAction(MenuItem.SHOW_AS_ACTION_NEVER);
         MenuItem lmp = m.add(0, 9, 0, "LMPs");
         lmp.setShowAsAction(MenuItem.SHOW_AS_ACTION_ALWAYS | MenuItem.SHOW_AS_ACTION_WITH_TEXT);
         m.add(0, 7, 1, "Market Result").setShowAsAction(MenuItem.SHOW_AS_ACTION_NEVER);
@@ -1022,6 +1035,12 @@ public class MainActivity extends AppCompatActivity {
             case 9:
             case 10:
                 goPath(new String[]{"Market Result", "DIPC Output Displays", "DIPC LMPs"}, true);
+                return true;
+            case 13:
+                boolean on = !prefs.getBoolean("autoLmp", true);
+                prefs.edit().putBoolean("autoLmp", on).apply();
+                item.setChecked(on);
+                toast(on ? "LMPs will open automatically after sign-in" : "Auto-open turned off");
                 return true;
             case 12:
                 final EditText in = new EditText(this);
