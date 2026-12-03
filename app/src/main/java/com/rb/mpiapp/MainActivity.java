@@ -1075,18 +1075,94 @@ public class MainActivity extends AppCompatActivity {
         }
     }
 
+    // ------------------------------------------------------------------ interval end + auto refresh
+
+    private boolean lmpBusy = false, lmpSilent = false;
+    private String lmpTarget = "";
+    private long lmpUpdatedAt = 0;
+
+    /** :30 of this hour when the minute is 30 or less, otherwise the next hour at :00. */
+    private static String targetIntervalEnd() {
+        java.util.Calendar c = java.util.Calendar.getInstance();
+        c.set(java.util.Calendar.SECOND, 0);
+        c.set(java.util.Calendar.MILLISECOND, 0);
+        if (c.get(java.util.Calendar.MINUTE) <= 30) {
+            c.set(java.util.Calendar.MINUTE, 30);
+        } else {
+            c.set(java.util.Calendar.MINUTE, 0);
+            c.add(java.util.Calendar.HOUR_OF_DAY, 1);
+        }
+        return new java.text.SimpleDateFormat("MM/dd/yyyy HH:mm", Locale.US).format(c.getTime());
+    }
+
+    private void applyIntervalEnd(int tries, int token) {
+        if (token != navToken) return;
+        final String target = targetIntervalEnd();
+        lmpTarget = target;
+        if (!lmpSilent) lmpScreen.showLoading("Setting Interval End to " + target + "...");
+        cur().evaluateJavascript(mpiJs, null);
+        js("__mpi.setIntervalEnd(" + JSONObject.quote(target) + ")", o -> {
+            if (token != navToken) return;
+            if (o != null && o.optBoolean("ok")) {
+                ev("interval end " + o.optString("before") + " -> " + o.optString("now") + (o.optBoolean("applied") ? " (applied)" : " (no Apply button)"));
+                // the page reloads its grid after Apply
+                h.postDelayed(() -> applyNodeFilter(0, token), 3500);
+            } else if (tries < 5) {
+                h.postDelayed(() -> applyIntervalEnd(tries + 1, token), 1000);
+            } else {
+                ev("Interval End box not found (" + (o == null ? "?" : o.optString("why")) + ")");
+                applyNodeFilter(0, token);
+            }
+        });
+    }
+
+    /** Every minute while the LMP screen is open: move Interval End forward and re-read. */
+    private final Runnable lmpTicker = new Runnable() {
+        @Override
+        public void run() {
+            h.removeCallbacks(this);
+            if (phase == Phase.READY && screen == Screen.LMP && !lmpBusy && !lmpRows.isEmpty()) {
+                ev("auto refresh");
+                lmpBusy = true;
+                lmpSilent = true;
+                lmpScreen.setInfo("Updating\u2026  Interval End " + targetIntervalEnd());
+                applyIntervalEnd(0, ++navToken);
+            }
+            h.postDelayed(this, 60000);
+        }
+    };
+
+    private void lmpInfo() {
+        String t = new java.text.SimpleDateFormat("h:mm:ss a", Locale.US).format(new java.util.Date(lmpUpdatedAt));
+        lmpScreen.setInfo("Interval End " + lmpTarget + "  \u2022  Updated " + t + "  \u2022  auto every 1 min");
+    }
+
     // ------------------------------------------------------------------ native LMP screen
 
     private static final String[] LMP_PATH = {"Market Result", "DIPC Output Displays", "DIPC LMPs"};
 
     private void openLmp() {
         show(Screen.LMP);
+        lmpBusy = true;
+        lmpSilent = false;
         lmpScreen.showLoading("Opening DIPC LMPs...");
         goPath(LMP_PATH, true);
+        h.removeCallbacks(lmpTicker);
+        h.postDelayed(lmpTicker, 60000);
     }
 
     /** Shows the error with the filter-related events and a description of the page's filter controls. */
     private void lmpFail(String msg) {
+        lmpBusy = false;
+        if (lmpSilent && !lmpRows.isEmpty()) {
+            lmpSilent = false;
+            ev("auto refresh failed: " + msg);
+            lmpScreen.setInfo("Update failed \u2014 showing data from "
+                    + new java.text.SimpleDateFormat("h:mm a", Locale.US).format(new java.util.Date(lmpUpdatedAt))
+                    + ". Retrying in 1 min.");
+            return;
+        }
+        lmpSilent = false;
         StringBuilder ev = new StringBuilder();
         for (String line : evText().split("\n")) {
             String l = line.toLowerCase(Locale.ROOT);
@@ -1270,7 +1346,7 @@ public class MainActivity extends AppCompatActivity {
         if (token != navToken) return;
         if (i >= path.length) {
             ev("opened " + path[path.length - 1]);
-            if (thenCards) h.postDelayed(() -> applyNodeFilter(0, token), 1500);
+            if (thenCards) h.postDelayed(() -> applyIntervalEnd(0, token), 1500);
             return;
         }
         js("__mpi.clickText(" + JSONObject.quote(path[i]) + ")", o -> {
@@ -1301,7 +1377,7 @@ public class MainActivity extends AppCompatActivity {
         if (token != navToken) return;
         final String node = priceNode();
         pendingFilter = node;
-        if (screen == Screen.LMP && tries == 0) lmpScreen.showLoading("Filtering to " + node + "...");
+        if (screen == Screen.LMP && tries == 0 && !lmpSilent) lmpScreen.showLoading("Filtering to " + node + "...");
         cur().evaluateJavascript(mpiJs, null);
         js("__mpi.filterButtons()", list -> {
             if (token != navToken) return;
@@ -1310,11 +1386,18 @@ public class MainActivity extends AppCompatActivity {
                 h.postDelayed(() -> applyNodeFilter(tries + 1, token), 1000);
                 return;
             }
-            ev("grid filter buttons: " + (items == null ? "none" : items.toString()));
-            js("__mpi.clickFunnel()", o -> {
+            js("__mpi.inlineOpen()", open -> {
                 if (token != navToken) return;
-                ev("funnel: " + (o == null ? "error" : o.toString()));
-                h.postDelayed(() -> fillFunnel(node, 0, token), 900);
+                if (open != null && open.optBoolean("ok")) {
+                    fillFunnel(node, 0, token); // filter row already showing; clicking would close it
+                    return;
+                }
+                ev("grid filter buttons: " + (items == null ? "none" : items.toString()));
+                js("__mpi.clickFunnel()", o -> {
+                    if (token != navToken) return;
+                    ev("funnel: " + (o == null ? "error" : o.toString()));
+                    h.postDelayed(() -> fillFunnel(node, 0, token), 900);
+                });
             });
         });
     }
@@ -1358,10 +1441,18 @@ public class MainActivity extends AppCompatActivity {
                 if (screen == Screen.LMP) {
                     String node = pendingFilter == null ? priceNode() : pendingFilter;
                     pendingFilter = null;
-                    lmpRows.clear();
-                    lmpRows.addAll(parseLmp(o, node));
-                    lmpScreen.setData(node, lmpRows, true);
-                    if (lmpRows.isEmpty()) lmpFail("No LMP rows for " + node + " were found on the page. The Price Node filter didn't apply.");
+                    List<LmpScreen.Interval> fresh = parseLmp(o, node);
+                    if (fresh.isEmpty()) {
+                        lmpFail("No LMP rows for " + node + " were found on the page. The Price Node filter didn't apply.");
+                    } else {
+                        lmpRows.clear();
+                        lmpRows.addAll(fresh);
+                        lmpScreen.setData(node, lmpRows, false);
+                        lmpBusy = false;
+                        lmpSilent = false;
+                        lmpUpdatedAt = System.currentTimeMillis();
+                        lmpInfo();
+                    }
                 } else {
                     openCards();
                 }

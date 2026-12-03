@@ -65,6 +65,7 @@ public class LmpScreen extends FrameLayout {
     private final TextView tvMin, tvAvg, tvMax, tvCount;
     private final LinearLayout list;
     private final TextView btnOlder;
+    private final TextView tvInfo;
 
     public LmpScreen(Context c, Actions a) {
         super(c);
@@ -120,6 +121,11 @@ public class LmpScreen extends FrameLayout {
         hero.addView(big);
         tvRtd = text(c, "", 13, 0xE6FFFFFF, false);
         hero.addView(tvRtd);
+
+        tvInfo = text(c, "", 12, GRAY, false);
+        tvInfo.setGravity(Gravity.CENTER);
+        tvInfo.setPadding(dp(4), dp(10), dp(4), 0);
+        content.addView(tvInfo);
 
         // ---- chart card
         LinearLayout chartCard = card(c);
@@ -225,6 +231,10 @@ public class LmpScreen extends FrameLayout {
         statusAction.setText("Try again");
         statusAction.setVisibility(VISIBLE);
         statusAction.setOnClickListener(v -> actions.refresh());
+    }
+
+    public void setInfo(String s) {
+        tvInfo.setText(s);
     }
 
     public void setOlderBusy(boolean busy) {

@@ -404,6 +404,53 @@
       return JSON.stringify({ ok: true, text: out.slice(0, 40).join('\n') });
     },
 
+    // Is the grid's inline filter row (boxes under the column headers) showing?
+    inlineOpen: function () {
+      var ds = docs();
+      for (var k = 0; k < ds.length; k++) {
+        var c = ds[k].querySelectorAll('.inlineFilterCell input, th.inlineFilterCell input');
+        for (var i = 0; i < c.length; i++) if (vis(c[i])) return JSON.stringify({ ok: true });
+      }
+      return JSON.stringify({ ok: false });
+    },
+
+    // Sets the page's "Interval End" box and presses the page filter's Apply button.
+    setIntervalEnd: function (value) {
+      var ds = docs();
+      for (var k = 0; k < ds.length; k++) {
+        var d = ds[k], lab = null;
+        var ls = d.querySelectorAll('.cssFiltersLabel, span, td, label');
+        for (var i = 0; i < ls.length; i++) {
+          if (vis(ls[i]) && /^interval\s*end$/i.test((ls[i].innerText || '').trim()) && !ls[i].closest('th')) { lab = ls[i]; break; }
+        }
+        if (!lab) continue;
+        var row = lab.closest('tr') || lab.parentElement;
+        var box = null;
+        var ins = row.querySelectorAll('input[type=text],input:not([type])');
+        for (var j = 0; j < ins.length; j++) if (vis(ins[j])) { box = ins[j]; break; }
+        if (!box) {
+          var all = d.querySelectorAll('input[type=text],input:not([type])');
+          for (var a = 0; a < all.length; a++) if (vis(all[a]) && (lab.compareDocumentPosition(all[a]) & 4)) { box = all[a]; break; }
+        }
+        if (!box) return JSON.stringify({ ok: false, why: 'box not found' });
+        var w = d.defaultView || window, before = box.value;
+        try {
+          var reg = w.dijit && w.dijit.registry, wid = reg && reg.getEnclosingWidget(box);
+          if (wid && wid.set && wid.domNode && wid.domNode.contains(box)) wid.set('displayedValue', value);
+        } catch (e) {}
+        setVal(box, value);
+        box.dispatchEvent(new w.Event('blur', { bubbles: true }));
+        var btn = null, bs = d.querySelectorAll('input[type=button],button,input[type=submit]');
+        for (var b = 0; b < bs.length; b++) {
+          var t = ((bs[b].value || bs[b].innerText || '') + '').trim(), tt = bs[b].title || '';
+          if (vis(bs[b]) && (/^apply$/i.test(t) || /apply page filter/i.test(tt))) { btn = bs[b]; break; }
+        }
+        if (btn) ['mousedown', 'mouseup', 'click'].forEach(function (n) { btn.dispatchEvent(new w.MouseEvent(n, { bubbles: true, cancelable: true, view: w })); });
+        return JSON.stringify({ ok: true, before: before, now: box.value, applied: !!btn });
+      }
+      return JSON.stringify({ ok: false, why: 'label not found' });
+    },
+
     // Visible menu labels, for diagnostics.
     menus: function () {
       var ds = docs(), out = [];
