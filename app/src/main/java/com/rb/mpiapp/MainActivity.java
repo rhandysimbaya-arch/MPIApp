@@ -297,28 +297,24 @@ public class MainActivity extends AppCompatActivity {
         if (v != cur()) return;
         js("__mpi.state()", o -> {
             if (o == null || !o.optBoolean("inst")) return;
-            instTries++;
-            if (instTries <= 2) {
-                ev("site says another session is open - tapping Logoff (" + instTries + ")");
-                js("__mpi.logoff()", r -> {
-                    if (r == null || !r.optBoolean("ok")) {
-                        ev("Logoff link not found");
-                        resetSession();
-                    }
-                });
-            } else {
-                resetSession();
-            }
+            long now = System.currentTimeMillis();
+            if (now - lastInstAction < 3000) return;
+            lastInstAction = now;
+            handleInstance();
         });
     }
 
     private void resetSession() {
         ev("clearing the stuck session and reloading");
         instTries = 0;
+        lastInstAction = System.currentTimeMillis();
+        phaseStart = System.currentTimeMillis();
         closeAllPopups();
+        web.stopLoading();
+        web.clearHistory();
         CookieManager.getInstance().removeAllCookies(ok -> {
             WebStorage.getInstance().deleteAllData();
-            web.clearCache(false);
+            web.clearCache(true);
             web.loadUrl("about:blank");
             h.postDelayed(() -> web.loadUrl(BASE), 400);
         });
@@ -891,6 +887,32 @@ public class MainActivity extends AppCompatActivity {
     }
 
     private int autoReloads = 0;
+    private long lastInstAction = 0;
+    private int instResets = 0;
+
+    /** "Another instance" page: tap the site's Logoff twice, then wipe the old session and start fresh. */
+    private void handleInstance() {
+        instTries++;
+        if (instTries <= 2) {
+            ev("site says another session is open - tapping Logoff (" + instTries + ")");
+            js("__mpi.logoff()", r -> {
+                if (r == null || !r.optBoolean("ok")) {
+                    ev("Logoff link not found");
+                    resetSession();
+                }
+            });
+        } else if (instResets < 3) {
+            instResets++;
+            resetSession();
+        } else {
+            setReadiness(false, 90, "The site still sees another MPI session",
+                    "Sign out of MPI on your computer or other device, then tap here to try again.");
+            stuckReload = true;
+            instResets = 0;
+            instTries = 0;
+            lastInstAction = System.currentTimeMillis() + 60000; // wait for the user
+        }
+    }
 
     /** Restarts the sign-in page. deep = also clear the site's cookies, storage and cache. */
     private void reloadSignIn(String why, boolean deep) {
@@ -925,8 +947,13 @@ public class MainActivity extends AppCompatActivity {
             setReadiness(true, 100, "Ready \u2014 you can sign in now",
                     "Enter your MPI username and password, then tap Login.");
         } else if (inst) {
-            setReadiness(false, 60, "Clearing your previous session...",
+            setReadiness(false, 60 + Math.min(30, instTries * 10), "Clearing your previous session...",
                     "The site still had an old session open. This takes a few seconds.");
+            long now = System.currentTimeMillis();
+            if (now - lastInstAction > 6000) {
+                lastInstAction = now;
+                handleInstance();
+            }
         } else if (prog < 100) {
             readyAnim = Math.min(readyAnim + 1, 80);
             int shown = Math.max(prog * 90 / 100, readyAnim);
@@ -939,10 +966,14 @@ public class MainActivity extends AppCompatActivity {
                             : "Almost there. Sign-in unlocks in a moment.");
         }
         stuckReload = !login && !inst && secs > 25;
-        if (login) autoReloads = 0;
+        if (login) {
+            autoReloads = 0;
+            instTries = 0;
+            instResets = 0;
+        }
         // Self-repair: reload twice, then start completely fresh once. After that, leave it to the user.
         // never while the security warning is open or the certificate picker is showing
-        if (!login && secs > 35 && phase == Phase.NEED_LOGIN && autoReloads < 3 && !sslDialogOpen && !sslChecking && !certPicking && hasWindowFocus()) {
+        if (!login && !inst && secs > 35 && phase == Phase.NEED_LOGIN && autoReloads < 3 && !sslDialogOpen && !sslChecking && !certPicking && hasWindowFocus()) {
             autoReloads++;
             reloadSignIn("not ready after " + secs + "s (auto " + autoReloads + "/3)", autoReloads == 3);
         }
