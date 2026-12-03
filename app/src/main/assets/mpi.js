@@ -127,6 +127,78 @@
       return JSON.stringify({ ok: true });
     },
 
+    // ---- navigation through the site's own menus (dojo menu bar / popup menus)
+    clickText: function (label) {
+      function norm(x) { return (x || '').toLowerCase().replace(/[^a-z0-9]/g, ''); }
+      var want = norm(label), ds = docs(), exact = [], loose = [];
+      for (var k = 0; k < ds.length; k++) {
+        var els = ds[k].querySelectorAll('[role=menuitem],[role=tab],[role=treeitem],.dijitMenuItem,.dijitMenuBarItem,.dijitMenuItemLabel,.dijitTreeLabel,.dijitTab,a,button,td,span,div,li');
+        for (var i = 0; i < els.length; i++) {
+          var el = els[i];
+          if (!vis(el)) continue;
+          var t = norm(el.innerText || el.textContent);
+          if (!t || t.length > want.length + 40) continue;
+          if (t === want) exact.push(el); else if (t.indexOf(want) === 0) loose.push(el);
+        }
+      }
+      var list = exact.length ? exact : loose;
+      if (!list.length) return JSON.stringify({ ok: false });
+      // innermost match, then climb to the menu item that owns the click handler
+      var el = list[0];
+      for (var j = 1; j < list.length; j++) if (el.contains(list[j])) el = list[j];
+      var target = el.closest ? (el.closest('[role=menuitem],[role=tab],[role=treeitem],.dijitMenuItem,.dijitMenuBarItem,.dijitTab,a,button') || el) : el;
+      var w = target.ownerDocument.defaultView || window;
+      var r = target.getBoundingClientRect();
+      var o = { bubbles: true, cancelable: true, view: w, clientX: r.left + r.width / 2, clientY: r.top + r.height / 2 };
+      ['mouseover', 'mouseenter', 'mousemove', 'mousedown', 'focus', 'mouseup', 'click'].forEach(function (n) {
+        try {
+          if (n === 'focus') { if (target.focus) target.focus(); return; }
+          target.dispatchEvent(new w.MouseEvent(n, o));
+        } catch (e) {}
+      });
+      return JSON.stringify({ ok: true, text: (target.innerText || '').trim().substring(0, 60) });
+    },
+
+    // Visible menu labels, for diagnostics.
+    menus: function () {
+      var ds = docs(), out = [];
+      for (var k = 0; k < ds.length; k++) {
+        var els = ds[k].querySelectorAll('[role=menuitem],.dijitMenuItemLabel,.dijitMenuBarItem,.dijitTreeLabel,[role=tab]');
+        for (var i = 0; i < els.length; i++) {
+          var t = (els[i].innerText || '').replace(/\s+/g, ' ').trim();
+          if (t && vis(els[i]) && out.indexOf(t) < 0) out.push(t);
+        }
+      }
+      return JSON.stringify({ ok: true, items: out.slice(0, 60) });
+    },
+
+    // Data grids: ARIA grids, dojox grids, dgrid, then plain tables.
+    grid: function () {
+      function c(x) { return ((x && (x.innerText || x.textContent)) || '').replace(/\s+/g, ' ').trim(); }
+      var ds = docs();
+      for (var k = 0; k < ds.length; k++) {
+        var d = ds[k];
+        var grids = [].slice.call(d.querySelectorAll('[role=grid],[role=treegrid],.dojoxGrid,.dgrid'));
+        var best = null, bestN = 0;
+        grids.forEach(function (g) {
+          if (!vis(g)) return;
+          var n = g.querySelectorAll('[role=row],.dojoxGridRow,.dgrid-row').length;
+          if (n > bestN) { best = g; bestN = n; }
+        });
+        if (!best) continue;
+        var heads = [].map.call(best.querySelectorAll('[role=columnheader],.dojoxGridHeader th,.dgrid-header th'), c)
+          .filter(function (h) { return h.length; });
+        var rows = [];
+        [].forEach.call(best.querySelectorAll('[role=row],.dojoxGridRow,.dgrid-row'), function (r) {
+          if (r.querySelector('[role=columnheader]')) return;
+          var cells = [].map.call(r.querySelectorAll('[role=gridcell],td.dojoxGridCell,td.dgrid-cell,td'), c);
+          if (cells.length > 1 && cells.join('').length) rows.push(cells);
+        });
+        if (rows.length) return JSON.stringify({ ok: true, heads: heads, rows: rows, total: '', kind: 'grid' });
+      }
+      return this.table();
+    },
+
     table: function () {
       var ds = docs(), best = null, bestRows = 1;
       for (var k = 0; k < ds.length; k++) {

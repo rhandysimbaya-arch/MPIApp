@@ -875,7 +875,13 @@ public class MainActivity extends AppCompatActivity {
         ref.setIcon(tinted(R.drawable.ic_refresh, Color.WHITE));
         ref.setShowAsAction(MenuItem.SHOW_AS_ACTION_ALWAYS);
 
-        m.add(0, 4, 3, "Home").setShowAsAction(MenuItem.SHOW_AS_ACTION_NEVER);
+        MenuItem lmp = m.add(0, 9, 0, "LMPs");
+        lmp.setShowAsAction(MenuItem.SHOW_AS_ACTION_ALWAYS | MenuItem.SHOW_AS_ACTION_WITH_TEXT);
+        m.add(0, 7, 1, "Market Result").setShowAsAction(MenuItem.SHOW_AS_ACTION_NEVER);
+        m.add(0, 8, 2, "DIPC Output Displays").setShowAsAction(MenuItem.SHOW_AS_ACTION_NEVER);
+        m.add(0, 10, 2, "DIPC LMPs").setShowAsAction(MenuItem.SHOW_AS_ACTION_NEVER);
+        m.add(0, 11, 2, "Show site menu items").setShowAsAction(MenuItem.SHOW_AS_ACTION_NEVER);
+        m.add(0, 4, 3, "Home (Status)").setShowAsAction(MenuItem.SHOW_AS_ACTION_NEVER);
         m.add(0, 5, 4, "Sign out").setShowAsAction(MenuItem.SHOW_AS_ACTION_NEVER);
         m.add(0, 6, 5, "Choose certificate again").setShowAsAction(MenuItem.SHOW_AS_ACTION_NEVER);
         return true;
@@ -902,12 +908,34 @@ public class MainActivity extends AppCompatActivity {
                 show(Screen.WEB);
                 return true;
             case 3:
-                cur().reload();
+                if (lastPath != null) goPath(lastPath, false);
+                else if (popups.isEmpty()) cur().reload();
+                else toast("Open a page from the menu first");
                 return true;
             case 4:
-                closeAllPopups();
                 show(Screen.WEB);
-                web.loadUrl(BASE);
+                if (popups.isEmpty()) web.loadUrl(BASE);
+                else goPath(new String[]{"Status"}, false);
+                return true;
+            case 7:
+                goPath(new String[]{"Market Result"}, false);
+                return true;
+            case 8:
+                goPath(new String[]{"Market Result", "DIPC Output Displays"}, false);
+                return true;
+            case 9:
+            case 10:
+                goPath(new String[]{"Market Result", "DIPC Output Displays", "DIPC LMPs"}, true);
+                return true;
+            case 11:
+                js("__mpi.menus()", o -> {
+                    JSONArray a = o == null ? null : o.optJSONArray("items");
+                    StringBuilder b = new StringBuilder();
+                    for (int i = 0; a != null && i < a.length(); i++) b.append("• ").append(a.optString(i)).append('\n');
+                    new AlertDialog.Builder(this).setTitle("Site menu items")
+                            .setMessage(b.length() == 0 ? "No menu items visible." : b.toString())
+                            .setPositiveButton("OK", null).show();
+                });
                 return true;
             case 5:
                 signOut();
@@ -920,6 +948,63 @@ public class MainActivity extends AppCompatActivity {
             default:
                 return super.onOptionsItemSelected(item);
         }
+    }
+
+    // ------------------------------------------------------------------ site navigation
+
+    private String[] lastPath;
+    private int navToken = 0;
+
+    /** Taps through the site's menus by label, e.g. Market Result > DIPC Output Displays > DIPC LMPs. */
+    private void goPath(String[] path, boolean thenCards) {
+        if (phase != Phase.READY) {
+            toast("Sign in first");
+            return;
+        }
+        lastPath = path;
+        show(Screen.WEB);
+        final int token = ++navToken;
+        toast("Opening " + path[path.length - 1] + "...");
+        cur().evaluateJavascript(mpiJs, null);
+        navStep(path, 0, 0, thenCards, token);
+    }
+
+    private void navStep(String[] path, int i, int tries, boolean thenCards, int token) {
+        if (token != navToken) return;
+        if (i >= path.length) {
+            ev("opened " + path[path.length - 1]);
+            if (thenCards) waitForGrid(0, token);
+            return;
+        }
+        js("__mpi.clickText(" + JSONObject.quote(path[i]) + ")", o -> {
+            if (token != navToken) return;
+            if (o != null && o.optBoolean("ok")) {
+                ev("menu: " + path[i]);
+                h.postDelayed(() -> navStep(path, i + 1, 0, thenCards, token), 900);
+            } else if (tries < 6) {
+                h.postDelayed(() -> navStep(path, i, tries + 1, thenCards, token), 700);
+            } else {
+                ev("menu item not found: " + path[i]);
+                toast("Couldn't find \"" + path[i] + "\" on the page. Use the menu \u22ee > Show site menu items and send me a screenshot.");
+            }
+        });
+    }
+
+    /** After opening a data page, wait for its grid to fill and then show it as cards. */
+    private void waitForGrid(int tries, int token) {
+        if (token != navToken) return;
+        cur().evaluateJavascript(mpiJs, null);
+        js("__mpi.grid()", o -> {
+            if (token != navToken) return;
+            JSONArray rows = o == null ? null : o.optJSONArray("rows");
+            if (rows != null && rows.length() > 0) {
+                openCards();
+            } else if (tries < 20) {
+                h.postDelayed(() -> waitForGrid(tries + 1, token), 1000);
+            } else {
+                toast("The page opened, but no data table showed up yet. Tap the cards icon once it loads.");
+            }
+        });
     }
 
     private void show(Screen s) {
@@ -1065,14 +1150,23 @@ public class MainActivity extends AppCompatActivity {
 
     private void openCards() {
         cur().evaluateJavascript(mpiJs, null);
-        js("__mpi.table()", o -> {
+        js("__mpi.grid()", o -> {
             JSONArray rows = o == null ? null : o.optJSONArray("rows");
             if (o == null || !o.optBoolean("ok") || rows == null || rows.length() == 0) {
                 toast("No table found on this page");
                 return;
             }
             JSONArray heads = o.optJSONArray("heads");
-            int hn = heads == null ? 0 : heads.length();
+            int maxCells = 0;
+            for (int i = 0; i < rows.length(); i++) {
+                JSONArray c = rows.optJSONArray(i);
+                if (c != null) maxCells = Math.max(maxCells, c.length());
+            }
+            if (heads == null || heads.length() == 0) {
+                heads = new JSONArray();
+                for (int i = 0; i < maxCells; i++) heads.put("Column " + (i + 1));
+            }
+            int hn = heads.length();
             List<Row> list = new ArrayList<>();
             for (int i = 0; i < rows.length(); i++) {
                 JSONArray cells = rows.optJSONArray(i);
