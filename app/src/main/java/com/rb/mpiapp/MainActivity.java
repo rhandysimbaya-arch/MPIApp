@@ -93,6 +93,11 @@ public class MainActivity extends AppCompatActivity {
     private TextView tvLoginError, tvChecking, cardInfo;
     private View loginOverlay, loginSpinner;
     private EditText inUser, inPass, cardSearch;
+    private ProgressBar readyBar;
+    private TextView tvReady, tvReadyPct, tvReadyHint;
+    private boolean siteReady = false;
+    private View btnLogin;
+    private int readyAnim = 0;
     private RecyclerView cardList;
 
     private SharedPreferences prefs;
@@ -171,6 +176,10 @@ public class MainActivity extends AppCompatActivity {
         inUser = findViewById(R.id.inUser);
         inPass = findViewById(R.id.inPass);
         cardSearch = findViewById(R.id.cardSearch);
+        readyBar = findViewById(R.id.readyBar);
+        tvReady = findViewById(R.id.tvReady);
+        tvReadyPct = findViewById(R.id.tvReadyPct);
+        tvReadyHint = findViewById(R.id.tvReadyHint);
         cardInfo = findViewById(R.id.cardInfo);
         cardList = findViewById(R.id.cardList);
 
@@ -569,7 +578,7 @@ public class MainActivity extends AppCompatActivity {
                 t.setWebView(pop);
                 resultMsg.sendToTarget();
                 show(screen);
-                if (phase != Phase.READY) schedulePoll(1500);
+                if (phase != Phase.READY) schedulePoll(1000);
                 return true;
             }
 
@@ -673,7 +682,8 @@ public class MainActivity extends AppCompatActivity {
 
     private void setupLogin() {
         inUser.setText(prefs.getString("user", ""));
-        findViewById(R.id.btnLogin).setOnClickListener(v -> doLogin());
+        btnLogin = findViewById(R.id.btnLogin);
+        btnLogin.setOnClickListener(v -> doLogin());
         findViewById(R.id.tvWebLogin).setOnClickListener(v -> useWebLogin());
         findViewById(R.id.tvTest).setOnClickListener(v -> runTest());
         findViewById(R.id.tvCert).setOnClickListener(v -> {
@@ -686,7 +696,13 @@ public class MainActivity extends AppCompatActivity {
     }
 
     private void showLoginForm(String msg) {
+        if (phase != Phase.NEED_LOGIN) {
+            readyAnim = 0;
+            setReadiness(false, Math.min(cur().getProgress(), 85), "Connecting to MPI...",
+                    "Please wait. Sign-in unlocks when the site is ready.");
+        }
         phase = Phase.NEED_LOGIN;
+        schedulePoll(300);
         loginOverlay.setVisibility(View.VISIBLE);
         loginSpinner.setVisibility(View.GONE);
         tvChecking.setVisibility(View.GONE);
@@ -708,6 +724,10 @@ public class MainActivity extends AppCompatActivity {
     }
 
     private void doLogin() {
+        if (!siteReady) {
+            toast("Please wait \u2014 the site isn't ready for sign-in yet");
+            return;
+        }
         String u = inUser.getText() == null ? "" : inUser.getText().toString().trim();
         String p = inPass.getText() == null ? "" : inPass.getText().toString();
         if (u.isEmpty() || p.isEmpty()) {
@@ -777,6 +797,53 @@ public class MainActivity extends AppCompatActivity {
         schedulePoll(1000);
     }
 
+    /** Login screen readiness: fields unlock only when the site's sign-in form is there. */
+    private void setReadiness(boolean ready, int pct, String title, String hint) {
+        siteReady = ready;
+        if (readyBar == null) return;
+        pct = Math.max(0, Math.min(100, pct));
+        readyBar.setProgress(pct);
+        int col = ready ? Color.parseColor("#2E7D32") : Color.parseColor("#1565C0");
+        readyBar.setProgressTintList(android.content.res.ColorStateList.valueOf(col));
+        tvReady.setText(title);
+        tvReady.setTextColor(ready ? col : Color.parseColor("#212121"));
+        tvReadyPct.setText(ready ? "\u2713 Ready" : pct + "%");
+        tvReadyPct.setTextColor(ready ? col : Color.parseColor("#757575"));
+        tvReadyHint.setText(hint);
+        inUser.setEnabled(ready);
+        inPass.setEnabled(ready);
+        btnLogin.setEnabled(ready);
+        btnLogin.setAlpha(ready ? 1f : 0.45f);
+        inUser.setAlpha(ready ? 1f : 0.6f);
+        inPass.setAlpha(ready ? 1f : 0.6f);
+    }
+
+    /** Works out how far along the site is and updates the bar. */
+    private void updateReadiness(JSONObject o) {
+        boolean login = o != null && o.optBoolean("login");
+        boolean inst = o != null && o.optBoolean("inst");
+        int prog = cur().getProgress();
+        long secs = (System.currentTimeMillis() - phaseStart) / 1000;
+        if (login) {
+            if (!siteReady) ev("sign-in form ready");
+            setReadiness(true, 100, "Ready \u2014 you can sign in now",
+                    "Enter your MPI username and password, then tap Login.");
+        } else if (inst) {
+            setReadiness(false, 60, "Clearing your previous session...",
+                    "The site still had an old session open. This takes a few seconds.");
+        } else if (prog < 100) {
+            // page loading: show real progress, but keep the bar moving a little
+            readyAnim = Math.min(readyAnim + 3, 85);
+            setReadiness(false, Math.max(prog * 85 / 100, Math.min(readyAnim, 40)), "Connecting to MPI...",
+                    secs > 40 ? "Taking longer than usual. Check your connection or tap Test connection."
+                            : "Checking the security certificate and loading the sign-in page.");
+        } else {
+            setReadiness(false, 90, "Waiting for the sign-in page...",
+                    secs > 40 ? "The site loaded but no sign-in form showed up. Tap Test connection for details."
+                            : "Almost there. Sign-in unlocks in a moment.");
+        }
+    }
+
     private final Runnable pollTask = this::pollState;
 
     /** One polling loop only: re-posting replaces any pending check. */
@@ -794,10 +861,11 @@ public class MainActivity extends AppCompatActivity {
             long elapsed = System.currentTimeMillis() - phaseStart;
             if (phase == Phase.CHECK) {
                 if (app) enterReady();
-                else if (login || elapsed > 12000) {
-                    showLoginForm(loadError.isEmpty()
-                            ? "The site did not finish loading (" + cur().getProgress() + "%). Tap Test connection for details."
-                            : loadError + " Tap Test connection for details.");
+                else {
+                    if (elapsed > 2500 || login) {
+                        showLoginForm(loadError.isEmpty() ? null : loadError + " Tap Test connection for details.");
+                    }
+                    updateReadiness(o);
                 }
             } else if (phase == Phase.LOGGING_IN) {
                 if (app) {
@@ -810,6 +878,7 @@ public class MainActivity extends AppCompatActivity {
                     showLoginForm("Sign-in did not complete. Check your username and password.");
                 }
             } else if (phase == Phase.WEB_LOGIN || phase == Phase.NEED_LOGIN) {
+                if (phase == Phase.NEED_LOGIN) updateReadiness(o);
                 // Keep watching even while our login screen is up: the site may sign in by
                 // certificate on its own and open the main page in a new window.
                 if (app) {
