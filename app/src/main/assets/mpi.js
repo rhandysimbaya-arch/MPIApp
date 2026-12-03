@@ -452,6 +452,17 @@
       return JSON.stringify({ ok: false, why: 'label not found' });
     },
 
+    // True when the DIPC LMPs display is open: breadcrumb names it and the grid has the LMP columns.
+    isLmpPage: function () {
+      var ds = docs(), crumb = false, cols = false;
+      for (var k = 0; k < ds.length; k++) {
+        var t = txt(ds[k]);
+        if (/Dipc Output Displays\s*\S?\s*DIPC LMPs/i.test(t.replace(/\s+/g, ' '))) crumb = true;
+        if (/Price Node/i.test(t) && /Final LMP/i.test(t) && /RTD LMP/i.test(t)) cols = true;
+      }
+      return JSON.stringify({ ok: crumb && cols, crumb: crumb, cols: cols });
+    },
+
     // Visible menu labels, for diagnostics.
     menus: function () {
       var ds = docs(), out = [];

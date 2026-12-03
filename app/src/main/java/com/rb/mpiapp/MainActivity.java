@@ -1131,6 +1131,32 @@ public class MainActivity extends AppCompatActivity {
         return new java.text.SimpleDateFormat("MM/dd/yyyy HH:mm", Locale.US).format(c.getTime());
     }
 
+    /** Make sure the DIPC LMPs display is really open; otherwise walk the menu again, slower. */
+    private void verifyLmpPage(int tries, int token) {
+        if (token != navToken) return;
+        cur().evaluateJavascript(mpiJs, null);
+        js("__mpi.isLmpPage()", o -> {
+            if (token != navToken) return;
+            if (o != null && o.optBoolean("ok")) {
+                navAttempt = 0;
+                navDelay = 1500;
+                applyIntervalEnd(0, token);
+            } else if (tries < 4) {
+                h.postDelayed(() -> verifyLmpPage(tries + 1, token), 1500);
+            } else if (navAttempt < 3) {
+                navAttempt++;
+                navDelay = 1500 + navAttempt * 1000;
+                ev("not on DIPC LMPs (" + (o == null ? "?" : o.toString()) + ") - opening the menu again, attempt " + (navAttempt + 1));
+                if (!lmpSilent) lmpScreen.showLoading("Reopening DIPC LMPs (try " + (navAttempt + 1) + ")...");
+                goPath(LMP_PATH, true);
+            } else {
+                navAttempt = 0;
+                navDelay = 1500;
+                lmpFail("Couldn't open the DIPC LMPs page. The site opened a different display.");
+            }
+        });
+    }
+
     private void applyIntervalEnd(int tries, int token) {
         if (token != navToken) return;
         final String target = targetIntervalEnd();
@@ -1183,7 +1209,17 @@ public class MainActivity extends AppCompatActivity {
         lmpBusy = true;
         lmpSilent = false;
         lmpScreen.showLoading("Opening DIPC LMPs...");
-        goPath(LMP_PATH, true);
+        navAttempt = 0;
+        navDelay = 1500;
+        js("__mpi.isLmpPage()", o -> {
+            if (o != null && o.optBoolean("ok")) {
+                ev("already on DIPC LMPs");
+                lastPath = LMP_PATH;
+                applyIntervalEnd(0, ++navToken);
+            } else {
+                goPath(LMP_PATH, true);
+            }
+        });
         h.removeCallbacks(lmpTicker);
         h.postDelayed(lmpTicker, 60000);
     }
@@ -1203,7 +1239,8 @@ public class MainActivity extends AppCompatActivity {
         StringBuilder ev = new StringBuilder();
         for (String line : evText().split("\n")) {
             String l = line.toLowerCase(Locale.ROOT);
-            if (l.contains("filter") || l.contains("funnel") || l.contains("dropdown") || l.contains("price") || l.contains("menu")) {
+            if (l.contains("filter") || l.contains("funnel") || l.contains("dropdown") || l.contains("price") || l.contains("menu")
+                    || l.contains("interval") || l.contains("dipc") || l.contains("refresh")) {
                 ev.append(line).append('\n');
             }
         }
@@ -1358,6 +1395,7 @@ public class MainActivity extends AppCompatActivity {
     }
 
     private String[] lastPath;
+    private int navDelay = 1500, navAttempt = 0;
     private int navToken = 0;
 
     /** Taps through the site's menus by label, e.g. Market Result > DIPC Output Displays > DIPC LMPs. */
@@ -1380,7 +1418,7 @@ public class MainActivity extends AppCompatActivity {
         if (token != navToken) return;
         if (i >= path.length) {
             ev("opened " + path[path.length - 1]);
-            if (thenCards) h.postDelayed(() -> applyIntervalEnd(0, token), 1500);
+            if (thenCards) h.postDelayed(() -> verifyLmpPage(0, token), 2000);
             return;
         }
         js("__mpi.clickText(" + JSONObject.quote(path[i]) + ")", o -> {
@@ -1388,7 +1426,7 @@ public class MainActivity extends AppCompatActivity {
             if (o != null && o.optBoolean("ok")) {
                 ev("menu: " + path[i]);
                 if (screen == Screen.LMP) lmpScreen.showLoading("Opening " + path[i] + "...");
-                h.postDelayed(() -> navStep(path, i + 1, 0, thenCards, token), 900);
+                h.postDelayed(() -> navStep(path, i + 1, 0, thenCards, token), navDelay);
             } else if (tries < 25) {
                 // the site's menus can take a while to build after sign-in
                 h.postDelayed(() -> navStep(path, i, tries + 1, thenCards, token), 1000);
