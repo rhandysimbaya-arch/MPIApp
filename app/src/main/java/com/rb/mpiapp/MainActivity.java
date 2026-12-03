@@ -329,14 +329,37 @@ public class MainActivity extends AppCompatActivity {
 
             @Override
             public void onPageStarted(WebView v, String url, Bitmap f) {
-                ev("page started " + url);
+                ev((v == web ? "page started " : "popup page started ") + url);
                 loadError = "";
                 progress.setVisibility(View.VISIBLE);
+                // Watchdog: the server sometimes never answers. Retry a stalled page automatically.
+                final String started = url;
+                final int tries = v.getTag() instanceof Integer ? (Integer) v.getTag() : 0;
+                h.postDelayed(() -> {
+                    try {
+                        if (v.getProgress() < 100 && started != null && started.equals(v.getUrl())
+                                && (v == web || popups.contains(v))) {
+                            if ((v.getTag() instanceof Integer ? (Integer) v.getTag() : 0) < 3) {
+                                v.setTag(tries + 1);
+                                ev("stalled at " + v.getProgress() + "% - retry " + (tries + 1));
+                                v.reload();
+                            } else {
+                                ev("stalled - gave up");
+                            }
+                        }
+                    } catch (Exception ignored) {
+                    }
+                }, 20000);
+            }
+
+            @Override
+            public void onPageCommitVisible(WebView v, String url) {
+                ev("visible " + url);
             }
 
             @Override
             public void onReceivedError(WebView v, WebResourceRequest r, WebResourceError e) {
-                ev("error " + e.getErrorCode() + " " + e.getDescription() + " main=" + r.isForMainFrame());
+                ev("error " + e.getErrorCode() + " " + e.getDescription() + " main=" + r.isForMainFrame() + " " + r.getUrl());
                 if (r.isForMainFrame()) {
                     loadError = "Can't load the site (" + e.getDescription() + ").";
                 }
@@ -453,6 +476,7 @@ public class MainActivity extends AppCompatActivity {
             @Override
             public void onPageFinished(WebView v, String url) {
                 ev("page finished " + url);
+                v.setTag(0);
                 progress.setVisibility(View.GONE);
                 v.evaluateJavascript(mpiJs, null);
                 CookieManager.getInstance().flush();
