@@ -244,6 +244,7 @@ public class MainActivity extends AppCompatActivity {
 
     @Override
     protected void onDestroy() {
+        MonitorService.stop(this);
         h.removeCallbacksAndMessages(null);
         h.removeCallbacks(monitor);
         for (WebView w : popups) w.destroy();
@@ -750,6 +751,7 @@ public class MainActivity extends AppCompatActivity {
     }
 
     private void showLoginForm(String msg) {
+        if (phase == Phase.READY) MonitorService.stop(this);
         final boolean wasLoggingIn = phase == Phase.LOGGING_IN;
         if (phase != Phase.NEED_LOGIN) {
             readyAnim = 0;
@@ -1052,6 +1054,7 @@ public class MainActivity extends AppCompatActivity {
     private void enterReady() {
         boolean wasReady = phase == Phase.READY;
         phase = Phase.READY;
+        syncMonitor();
         if (!wasReady && prefs.getBoolean("autoLmp", true)) {
             ev("auto-opening DIPC LMPs");
             show(homeScreen());
@@ -1073,6 +1076,7 @@ public class MainActivity extends AppCompatActivity {
     }
 
     private void finishSignOut() {
+        MonitorService.stop(this);
         CookieManager.getInstance().removeAllCookies(null);
         CookieManager.getInstance().flush();
         WebStorage.getInstance().deleteAllData();
@@ -1102,6 +1106,7 @@ public class MainActivity extends AppCompatActivity {
         out.setShowAsAction(MenuItem.SHOW_AS_ACTION_ALWAYS);
 
         int navy = 0xFF0F4271;
+        m.add(0, 16, 2, "Price alert").setIcon(tinted(R.drawable.ic_bell, navy)).setShowAsAction(MenuItem.SHOW_AS_ACTION_NEVER);
         m.add(0, 14, 3, "Switch to website view").setIcon(tinted(R.drawable.ic_swap, navy)).setShowAsAction(MenuItem.SHOW_AS_ACTION_NEVER);
         m.add(0, 10, 4, "DIPC LMPs").setIcon(tinted(R.drawable.ic_chart, navy)).setShowAsAction(MenuItem.SHOW_AS_ACTION_NEVER);
         m.add(0, 12, 5, "Change price node").setIcon(tinted(R.drawable.ic_place, navy)).setShowAsAction(MenuItem.SHOW_AS_ACTION_NEVER);
@@ -1121,6 +1126,15 @@ public class MainActivity extends AppCompatActivity {
         m.add(0, 6, 10, "Choose certificate again").setIcon(tinted(R.drawable.ic_key, navy)).setShowAsAction(MenuItem.SHOW_AS_ACTION_NEVER);
         showMenuIcons(m);
         return true;
+    }
+
+    /** Runs the background monitor only while signed in with an alert switched on. */
+    private void syncMonitor() {
+        if (phase == Phase.READY && PriceAlerts.anyOn(this)) {
+            MonitorService.start(this, PriceAlerts.summary(this, priceNode()));
+        } else {
+            MonitorService.stop(this);
+        }
     }
 
     private void setKeepOn(boolean on) {
@@ -1183,6 +1197,9 @@ public class MainActivity extends AppCompatActivity {
                 return true;
             case 10:
                 openLmp();
+                return true;
+            case 16:
+                PriceAlerts.showSettings(this, this::syncMonitor);
                 return true;
             case 15:
                 setKeepOn(!prefs.getBoolean("keepOn", false));
@@ -1751,6 +1768,13 @@ public class MainActivity extends AppCompatActivity {
                         lmpSilent = false;
                         lmpUpdatedAt = System.currentTimeMillis();
                         lmpInfo();
+                        PriceAlerts.check(this, node, lmpRows);
+                        if (MonitorService.instance != null && PriceAlerts.anyOn(this)) {
+                            LmpScreen.Interval last = lmpRows.get(0);
+                            MonitorService.instance.updateStatus(PriceAlerts.summary(this, node)
+                                    + "  \u2022  " + last.time.substring(Math.max(0, last.time.lastIndexOf(' ') + 1))
+                                    + " Final \u20B1" + PriceAlerts.fmt(last.fin));
+                        }
                     }
                 } else {
                     openCards();
