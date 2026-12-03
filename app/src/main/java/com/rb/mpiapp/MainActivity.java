@@ -69,7 +69,7 @@ import java.util.Date;
 import java.util.List;
 import java.util.Locale;
 
-public class MainActivity extends AppCompatActivity {
+public class MainActivity extends AppCompatActivity implements SiteBridge {
 
     private static final String BASE = "https://mpiuip.iemop.ph/mpi/logon.do";
     private static final int BLUE = 0xFF0F4271;
@@ -78,7 +78,6 @@ public class MainActivity extends AppCompatActivity {
 
     private enum Phase { CHECK, NEED_LOGIN, LOGGING_IN, WEB_LOGIN, READY }
 
-    private interface JsCb { void on(JSONObject o); }
 
     private final Handler h = new Handler(Looper.getMainLooper());
 
@@ -173,8 +172,8 @@ public class MainActivity extends AppCompatActivity {
         applyKeepOn();
         lmpScreen = new LmpScreen(this, new LmpScreen.Actions() {
             public void refresh() { openLmp(); }
-            public void older() { loadOlder(); }
-            public void changeNode() { askNode(MainActivity.this::openLmp); }
+            public void older() { }
+            public void changeNode() { NodePicker.show(MainActivity.this, MainActivity.this::openLmp); }
             public void website() { show(Screen.WEB); }
         });
         lmpScreen.setVisibility(View.GONE);
@@ -381,7 +380,8 @@ public class MainActivity extends AppCompatActivity {
     }
 
     /** Runs a JS expression from mpi.js and hands back the parsed JSON (or null). */
-    private void js(String expr, JsCb cb) {
+    @Override
+    public void js(String expr, SiteBridge.Cb cb) {
         String code = "(function(){try{return " + expr
                 + "}catch(e){return JSON.stringify({jsError:String(e)})}})()";
         cur().evaluateJavascript(code, raw -> {
@@ -1179,21 +1179,21 @@ public class MainActivity extends AppCompatActivity {
                 show(Screen.WEB);
                 return true;
             case 3:
-                if (screen == Screen.LMP) openLmp();
-                else if (lastPath != null) goPath(lastPath, false);
+                if (screen == Screen.LMP || lmpFlow) openLmp();
+                else if (lastPath != null) goPath(lastPath);
                 else if (popups.isEmpty()) cur().reload();
                 else toast("Open a page from the menu first");
                 return true;
             case 4:
                 show(Screen.WEB);
                 if (popups.isEmpty()) web.loadUrl(BASE);
-                else goPath(new String[]{"Status"}, false);
+                else goPath(new String[]{"Status"});
                 return true;
             case 7:
-                goPath(new String[]{"Market Result"}, false);
+                goPath(new String[]{"Market Result"});
                 return true;
             case 8:
-                goPath(new String[]{"Market Result", "DIPC Output Displays"}, false);
+                goPath(new String[]{"Market Result", "DIPC Output Displays"});
                 return true;
             case 10:
                 openLmp();
@@ -1211,7 +1211,7 @@ public class MainActivity extends AppCompatActivity {
                 toast(toWeb ? "Website view on \u2014 LMPs still update every minute" : "Android view on");
                 if (phase == Phase.READY) {
                     if (toWeb) show(Screen.WEB);
-                    else if (lmpRows.isEmpty() && !lmpBusy) openLmp();
+                    else if (lmpRows.isEmpty() && !fetcher().busy()) openLmp();
                     else show(Screen.LMP);
                 }
                 invalidateOptionsMenu();
@@ -1223,7 +1223,7 @@ public class MainActivity extends AppCompatActivity {
                 toast(on ? "LMPs will open automatically after sign-in" : "Auto-open turned off");
                 return true;
             case 12:
-                askNode(() -> { if (phase == Phase.READY) openLmp(); });
+                NodePicker.show(this, () -> { if (phase == Phase.READY) openLmp(); });
                 return true;
             case 11:
                 js("__mpi.menus()", o -> {
@@ -1251,542 +1251,143 @@ public class MainActivity extends AppCompatActivity {
         }
     }
 
-    // ------------------------------------------------------------------ interval end + auto refresh
+    // ------------------------------------------------------------------ LMP data (steps live in LmpFetcher)
 
-    private boolean lmpBusy = false, lmpSilent = false, lmpFlow = false;
+    private LmpFetcher fetcher;
+    private boolean lmpFlow = false;
+    private long lmpUpdatedAt = 0;
+    private String[] lastPath;
 
-    /** User setting: show the site itself instead of the Android LMP screen. */
     private boolean webMode() {
-        return "web".equals(prefs.getString("viewMode", "android"));
+        return LmpSettings.webMode(this);
     }
 
     private Screen homeScreen() {
         return webMode() ? Screen.WEB : Screen.LMP;
     }
-    private String lmpTarget = "";
-    private long lmpUpdatedAt = 0;
 
-    /** :30 of this hour when the minute is 30 or less, otherwise the next hour at :00. */
-    private static String targetIntervalEnd() {
-        java.util.Calendar c = java.util.Calendar.getInstance();
-        c.set(java.util.Calendar.SECOND, 0);
-        c.set(java.util.Calendar.MILLISECOND, 0);
-        if (c.get(java.util.Calendar.MINUTE) <= 30) {
-            c.set(java.util.Calendar.MINUTE, 30);
-        } else {
-            c.set(java.util.Calendar.MINUTE, 0);
-            c.add(java.util.Calendar.HOUR_OF_DAY, 1);
+    private String priceNode() {
+        return LmpSettings.priceNode(this);
+    }
+
+    private LmpFetcher fetcher() {
+        if (fetcher == null) {
+            fetcher = new LmpFetcher(this, this, new LmpFetcher.Listener() {
+                public void progress(String msg) {
+                    lmpScreen.showLoading(msg);
+                }
+
+                public void rows(String node, List<LmpScreen.Interval> rows) {
+                    onLmpRows(node, rows);
+                }
+
+                public void failed(String msg, boolean silent) {
+                    lmpFail(msg, silent);
+                }
+            });
         }
-        return new java.text.SimpleDateFormat("MM/dd/yyyy HH:mm", Locale.US).format(c.getTime());
+        return fetcher;
     }
 
-    /** Make sure the DIPC LMPs display is really open; otherwise walk the menu again, slower. */
-    private void verifyLmpPage(int tries, int token) {
-        if (token != navToken) return;
-        cur().evaluateJavascript(mpiJs, null);
-        js("__mpi.isLmpPage()", o -> {
-            if (token != navToken) return;
-            if (o != null && o.optBoolean("ok")) {
-                navAttempt = 0;
-                navDelay = 1500;
-                applyIntervalEnd(0, token);
-            } else if (tries < 4) {
-                h.postDelayed(() -> verifyLmpPage(tries + 1, token), 1500);
-            } else if (navAttempt < 3) {
-                navAttempt++;
-                navDelay = 1500 + navAttempt * 1000;
-                ev("not on DIPC LMPs (" + (o == null ? "?" : o.toString()) + ") - opening the menu again, attempt " + (navAttempt + 1));
-                if (!lmpSilent) lmpScreen.showLoading("Reopening DIPC LMPs (try " + (navAttempt + 1) + ")...");
-                goPath(LMP_PATH, true);
-            } else {
-                navAttempt = 0;
-                navDelay = 1500;
-                lmpFail("Couldn't open the DIPC LMPs page. The site opened a different display.");
-            }
-        });
+    /** Opens DIPC LMPs (visible run) and keeps it refreshing on every whole minute. */
+    private void openLmp() {
+        lmpFlow = true;
+        lastPath = LmpFetcher.LMP_PATH;
+        show(homeScreen());
+        lmpScreen.showLoading("Opening DIPC LMPs...");
+        fetcher().open();
+        h.removeCallbacks(lmpTicker);
+        h.postDelayed(lmpTicker, LmpSettings.msToNextMinute());
     }
 
-    private void applyIntervalEnd(int tries, int token) {
-        if (token != navToken) return;
-        final String target = targetIntervalEnd();
-        lmpTarget = target;
-        if (!lmpSilent) lmpScreen.showLoading("Setting Interval End to " + target + "...");
-        cur().evaluateJavascript(mpiJs, null);
-        js("__mpi.setIntervalEnd(" + JSONObject.quote(target) + ")", o -> {
-            if (token != navToken) return;
-            if (o != null && o.optBoolean("ok")) {
-                ev("interval end " + o.optString("before") + " -> " + o.optString("now") + (o.optBoolean("applied") ? " (applied)" : " (no Apply button)"));
-                // the page reloads its grid after Apply
-                h.postDelayed(() -> applyNodeFilter(0, token), 3500);
-            } else if (tries < 5) {
-                h.postDelayed(() -> applyIntervalEnd(tries + 1, token), 1000);
-            } else {
-                ev("Interval End box not found (" + (o == null ? "?" : o.optString("why")) + ")");
-                applyNodeFilter(0, token);
-            }
-        });
-    }
-
-    /** Every minute while the LMP screen is open: move Interval End forward and re-read. */
+    /** Every whole minute while LMPs are showing: move Interval End forward and re-read. */
     private final Runnable lmpTicker = new Runnable() {
         @Override
         public void run() {
             h.removeCallbacks(this);
-            if (phase == Phase.READY && (screen == Screen.LMP || (webMode() && screen == Screen.WEB)) && !lmpBusy && !lmpRows.isEmpty()) {
+            boolean showing = screen == Screen.LMP || (webMode() && screen == Screen.WEB);
+            if (phase == Phase.READY && lmpFlow && showing && !fetcher().busy() && !lmpRows.isEmpty()) {
                 ev("auto refresh");
-                lmpBusy = true;
-                lmpSilent = true;
-                lmpScreen.setInfo("Updating\u2026  Interval End " + targetIntervalEnd());
-                applyIntervalEnd(0, ++navToken);
+                lmpScreen.setInfo("Updating\u2026  Interval End " + LmpSettings.targetIntervalEnd());
+                fetcher().refresh();
             }
-            h.postDelayed(this, msToNextMinute());
+            h.postDelayed(this, LmpSettings.msToNextMinute());
         }
     };
 
-    /** Time until the next whole minute (hh:mm:00), plus a moment so the clock has ticked over. */
-    private static long msToNextMinute() {
-        long now = System.currentTimeMillis();
-        return 60000 - (now % 60000) + 300;
+    private void onLmpRows(String node, List<LmpScreen.Interval> fresh) {
+        lmpRows.clear();
+        lmpRows.addAll(fresh);
+        lmpScreen.setData(node, lmpRows, false);
+        lmpUpdatedAt = System.currentTimeMillis();
+        lmpInfo();
+        PriceAlerts.check(this, node, lmpRows);
+        if (MonitorService.instance != null && PriceAlerts.anyOn(this)) {
+            LmpScreen.Interval last = lmpRows.get(0);
+            MonitorService.instance.updateStatus(PriceAlerts.summary(this, node)
+                    + "  \u2022  " + last.time.substring(Math.max(0, last.time.lastIndexOf(' ') + 1))
+                    + " Final \u20B1" + PriceAlerts.fmt(last.fin));
+        }
     }
 
     private void lmpInfo() {
         String t = new java.text.SimpleDateFormat("h:mm a", Locale.US).format(new java.util.Date(lmpUpdatedAt - lmpUpdatedAt % 60000));
-        lmpScreen.setInfo("Interval End " + lmpTarget + "  \u2022  Updated " + t + "  \u2022  auto every minute");
+        lmpScreen.setInfo("Interval End " + fetcher().target() + "  \u2022  Updated " + t + "  \u2022  auto every minute");
     }
 
-    // ------------------------------------------------------------------ native LMP screen
-
-    private static final String[] LMP_PATH = {"Market Result", "DIPC Output Displays", "DIPC LMPs"};
-
-    private void openLmp() {
-        lmpFlow = true;
-        show(homeScreen());
-        lmpBusy = true;
-        lmpSilent = false;
-        lmpScreen.showLoading("Opening DIPC LMPs...");
-        navAttempt = 0;
-        navDelay = 1500;
-        js("__mpi.isLmpPage()", o -> {
-            if (o != null && o.optBoolean("ok")) {
-                ev("already on DIPC LMPs");
-                lastPath = LMP_PATH;
-                applyIntervalEnd(0, ++navToken);
-            } else {
-                goPath(LMP_PATH, true);
-            }
-        });
-        h.removeCallbacks(lmpTicker);
-        h.postDelayed(lmpTicker, msToNextMinute());
-    }
-
-    /** Shows the error with the filter-related events and a description of the page's filter controls. */
-    private void lmpFail(String msg) {
-        lmpBusy = false;
-        if (lmpSilent && !lmpRows.isEmpty()) {
-            lmpSilent = false;
+    /** A failed background refresh keeps the old data; a failed visible run shows the error with support details. */
+    private void lmpFail(String msg, boolean silent) {
+        if (silent && !lmpRows.isEmpty()) {
             ev("auto refresh failed: " + msg);
             lmpScreen.setInfo("Update failed \u2014 showing data from "
                     + new java.text.SimpleDateFormat("h:mm a", Locale.US).format(new java.util.Date(lmpUpdatedAt))
-                    + ". Retrying in 1 min.");
+                    + ". Retrying next minute.");
             return;
         }
-        lmpSilent = false;
-        StringBuilder ev = new StringBuilder();
+        StringBuilder log = new StringBuilder();
         for (String line : evText().split("\n")) {
             String l = line.toLowerCase(Locale.ROOT);
             if (l.contains("filter") || l.contains("funnel") || l.contains("dropdown") || l.contains("price") || l.contains("menu")
                     || l.contains("interval") || l.contains("dipc") || l.contains("refresh")) {
-                ev.append(line).append('\n');
+                log.append(line).append('\n');
             }
         }
         js("__mpi.diag(" + JSONObject.quote(priceNode()) + ")", o -> {
             String page = o == null ? "(no page info)" : o.optString("text", "");
-            lmpScreen.showError(msg, ev + "\n" + page);
+            lmpScreen.showError(msg, log + "\n" + page);
         });
     }
 
-    private void askNode(Runnable after) {
-        LinearLayout box = new LinearLayout(this);
-        box.setOrientation(LinearLayout.VERTICAL);
-        box.setPadding(dp(24), dp(4), dp(24), 0);
-        TextView sub = new TextView(this);
-        sub.setText("Choose the price node to show in DIPC LMPs. You can also type another node.");
-        sub.setTextColor(0xFF6B7685);
-        sub.setTextSize(14);
-        box.addView(sub);
-
-        com.google.android.material.textfield.TextInputLayout til = new com.google.android.material.textfield.TextInputLayout(
-                this, null, com.google.android.material.R.attr.textInputOutlinedStyle);
-        til.setHint("Price node");
-        til.setBoxStrokeColor(0xFF0F4271);
-        til.setHintTextColor(android.content.res.ColorStateList.valueOf(0xFF0F4271));
-        til.setEndIconMode(com.google.android.material.textfield.TextInputLayout.END_ICON_DROPDOWN_MENU);
-        til.setEndIconTintList(android.content.res.ColorStateList.valueOf(0xFF0F4271));
-        final com.google.android.material.textfield.MaterialAutoCompleteTextView in =
-                new com.google.android.material.textfield.MaterialAutoCompleteTextView(til.getContext());
-        final List<String> nodes = nodeList();
-        android.widget.ArrayAdapter<String> ad = new android.widget.ArrayAdapter<String>(this, android.R.layout.simple_list_item_1, nodes) {
-            @Override
-            public android.widget.Filter getFilter() {
-                // always show the whole list, not only matches of what is typed
-                return new android.widget.Filter() {
-                    protected FilterResults performFiltering(CharSequence c) {
-                        FilterResults r = new FilterResults();
-                        r.values = nodes;
-                        r.count = nodes.size();
-                        return r;
-                    }
-
-                    protected void publishResults(CharSequence c, FilterResults r) {
-                        notifyDataSetChanged();
-                    }
-                };
-            }
-
-            @Override
-            public View getView(int pos, View cv, android.view.ViewGroup parent) {
-                TextView t = (TextView) super.getView(pos, cv, parent);
-                String n = getItem(pos);
-                boolean cur = n != null && n.equals(priceNode());
-                t.setText(n + (DEFAULT_NODE.equals(n) ? "   (default)" : ""));
-                t.setTextColor(0xFF0F4271);
-                t.setTypeface(cur ? android.graphics.Typeface.DEFAULT_BOLD : android.graphics.Typeface.DEFAULT);
-                t.setPadding(dp(16), dp(14), dp(16), dp(14));
-                return t;
-            }
-        };
-        in.setAdapter(ad);
-        in.setText(priceNode(), false);
-        in.setSingleLine(true);
-        in.setThreshold(0);
-        in.setInputType(android.text.InputType.TYPE_CLASS_TEXT | android.text.InputType.TYPE_TEXT_FLAG_CAP_CHARACTERS);
-        in.setFilters(new android.text.InputFilter[]{new android.text.InputFilter.AllCaps()});
-        in.setDropDownBackgroundDrawable(androidx.core.content.ContextCompat.getDrawable(this, R.drawable.bg_popup));
-        in.setOnItemClickListener((parent, view, pos, id) -> in.setText(nodes.get(pos), false));
-        in.setOnClickListener(v -> in.showDropDown());
-        til.addView(in);
-        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1, -2);
-        lp.topMargin = dp(14);
-        box.addView(til, lp);
-
-        androidx.appcompat.app.AlertDialog dlg = new com.google.android.material.dialog.MaterialAlertDialogBuilder(this)
-                .setTitle("Price node")
-                .setIcon(tinted(R.drawable.ic_place, 0xFF0F4271))
-                .setView(box)
-                .setPositiveButton("Save", (d, w) -> {
-                    String v = in.getText() == null ? "" : in.getText().toString().trim().toUpperCase(Locale.ROOT);
-                    if (v.isEmpty()) v = DEFAULT_NODE;
-                    if (!java.util.Arrays.asList(BUILT_IN_NODES).contains(v)) {
-                        List<String> custom = new ArrayList<>();
-                        for (String n : prefs.getString("customNodes", "").split(",")) if (!n.trim().isEmpty()) custom.add(n.trim());
-                        if (!custom.contains(v)) custom.add(v);
-                        prefs.edit().putString("customNodes", android.text.TextUtils.join(",", custom)).apply();
-                    }
-                    prefs.edit().putString("priceNode", v).apply();
-                    toast("Price node: " + priceNode());
-                    if (after != null) after.run();
-                })
-                .setNeutralButton("Default", (d, w) -> {
-                    prefs.edit().putString("priceNode", DEFAULT_NODE).apply();
-                    toast("Price node: " + DEFAULT_NODE);
-                    if (after != null) after.run();
-                })
-                .setNegativeButton("Cancel", null)
-                .create();
-        dlg.setOnShowListener(d -> in.postDelayed(in::showDropDown, 250));
-        dlg.show();
-    }
-
-    /** Next page of the site's grid, merged into the list. */
-    private void loadOlder() {
-        lmpScreen.setOlderBusy(true);
-        final int before = lmpRows.size();
-        final String firstOld = before == 0 ? "" : lmpRows.get(before - 1).time;
-        js("__mpi.page(1)", o -> {
-            if (o == null || !"ok".equals(o.optString("r"))) {
-                lmpScreen.setOlderBusy(false);
-                toast("No older page found");
-                return;
-            }
-            pollOlder(0, firstOld);
-        });
-    }
-
-    private void pollOlder(int tries, String firstOld) {
-        h.postDelayed(() -> js("__mpi.grid(" + JSONObject.quote(pendingFilter != null ? pendingFilter : priceNode()) + ")", o -> {
-            List<LmpScreen.Interval> more = parseLmp(o, priceNode());
-            java.util.HashSet<String> seen = new java.util.HashSet<>();
-            for (LmpScreen.Interval it : lmpRows) seen.add(it.time);
-            int added = 0;
-            for (LmpScreen.Interval it : more) if (seen.add(it.time)) {
-                lmpRows.add(it);
-                added++;
-            }
-            if (added == 0 && tries < 8) {
-                pollOlder(tries + 1, firstOld);
-                return;
-            }
-            lmpScreen.setData(priceNode(), lmpRows, added > 0);
-            if (added == 0) toast("No older intervals");
-        }), 1000);
-    }
-
-    private static final java.util.regex.Pattern DT = java.util.regex.Pattern.compile("\\d{1,2}/\\d{1,2}/\\d{4}\\s+\\d{1,2}:\\d{2}");
-
-    private static double num(String v) {
-        if (v == null) return Double.NaN;
-        String t = v.replace(",", "").replace("\u20B1", "").trim();
-        if (t.startsWith("(") && t.endsWith(")")) t = "-" + t.substring(1, t.length() - 1);
-        try {
-            return Double.parseDouble(t);
-        } catch (Exception e) {
-            return Double.NaN;
-        }
-    }
-
-    /** Turns the site's grid rows into intervals for one node, newest first. */
-    private List<LmpScreen.Interval> parseLmp(JSONObject o, String node) {
-        List<LmpScreen.Interval> out = new ArrayList<>();
-        JSONArray rows = o == null ? null : o.optJSONArray("rows");
-        if (rows == null) return out;
-        JSONArray heads = o.optJSONArray("heads");
-        int hn = heads == null ? 0 : heads.length();
-        int width = 0;
-        for (int i = 0; i < rows.length(); i++) {
-            JSONArray r = rows.optJSONArray(i);
-            if (r != null) width = Math.max(width, r.length());
-        }
-        String[] hd = new String[width];
-        int off = Math.max(0, width - hn);
-        for (int j = 0; j < width; j++) hd[j] = (j - off >= 0 && j - off < hn) ? heads.optString(j - off, "").trim() : "";
-
-        int tI = -1, nI = -1, fI = -1, rI = -1;
-        for (int j = 0; j < width; j++) {
-            String h = hd[j].toLowerCase(Locale.ROOT);
-            if (tI < 0 && h.contains("interval")) tI = j;
-            else if (nI < 0 && h.contains("node")) nI = j;
-            else if (fI < 0 && h.contains("final")) fI = j;
-            else if (rI < 0 && h.contains("rtd")) rI = j;
-        }
-        // fall back to looking at the values themselves
-        JSONArray sample = null;
-        for (int i = 0; i < rows.length() && sample == null; i++) {
-            JSONArray r = rows.optJSONArray(i);
-            if (r != null && r.toString().toLowerCase(Locale.ROOT).contains(node.toLowerCase(Locale.ROOT))) sample = r;
-        }
-        if (sample == null && rows.length() > 0) sample = rows.optJSONArray(0);
-        if (sample != null) {
-            List<Integer> numeric = new ArrayList<>();
-            for (int j = 0; j < sample.length(); j++) {
-                String v = sample.optString(j, "");
-                if (tI < 0 && DT.matcher(v).find()) tI = j;
-                else if (nI < 0 && v.equalsIgnoreCase(node)) nI = j;
-                else if (!Double.isNaN(num(v)) && j != tI && j != nI) numeric.add(j);
-            }
-            if (fI < 0 && !numeric.isEmpty()) fI = numeric.get(0);
-            if (rI < 0 && numeric.size() > 1) rI = numeric.get(1);
-        }
-
-        for (int i = 0; i < rows.length(); i++) {
-            JSONArray r = rows.optJSONArray(i);
-            if (r == null) continue;
-            if (nI >= 0) {
-                if (!r.optString(nI, "").trim().equalsIgnoreCase(node)) continue;
-            } else if (!r.toString().toLowerCase(Locale.ROOT).contains(node.toLowerCase(Locale.ROOT))) {
-                continue;
-            }
-            LmpScreen.Interval it = new LmpScreen.Interval();
-            it.time = tI >= 0 ? r.optString(tI, "").trim() : "";
-            it.fin = fI >= 0 ? num(r.optString(fI, "")) : Double.NaN;
-            it.rtd = rI >= 0 ? num(r.optString(rI, "")) : Double.NaN;
-            for (int j = 0; j < r.length(); j++) {
-                if (j == tI || j == nI) continue;
-                String name = hd[j].isEmpty() ? (j == fI ? "Final LMP" : j == rI ? "RTD LMP" : "Col " + (j + 1)) : hd[j];
-                it.cols.put(name, r.optString(j, "").trim().replace("'", ""));
-            }
-            out.add(it);
-        }
-        // newest first
-        if (out.size() > 1) {
-            java.text.SimpleDateFormat f = new java.text.SimpleDateFormat("MM/dd/yyyy HH:mm", Locale.US);
-            try {
-                java.util.Date a = f.parse(out.get(0).time), b = f.parse(out.get(out.size() - 1).time);
-                if (a != null && b != null && a.before(b)) java.util.Collections.reverse(out);
-            } catch (Exception ignored) {
-            }
-        }
-        return out;
-    }
-
-    // ------------------------------------------------------------------ site navigation
-
-    private static final String DEFAULT_NODE = "14SRL_T1L1";
-    private static final String[] BUILT_IN_NODES = {"14SRL_T1L1", "14TACSUR_L02"};
-
-    /** Built-in nodes first (default on top), then any the user typed before. */
-    private List<String> nodeList() {
-        List<String> out = new ArrayList<>(java.util.Arrays.asList(BUILT_IN_NODES));
-        for (String n : prefs.getString("customNodes", "").split(",")) {
-            n = n.trim();
-            if (!n.isEmpty() && !out.contains(n)) out.add(n);
-        }
-        return out;
-    }
-    private String pendingFilter = null;
-
-    private String priceNode() {
-        return prefs.getString("priceNode", DEFAULT_NODE);
-    }
-
-    private String[] lastPath;
-    private int navDelay = 1500, navAttempt = 0;
-    private int navToken = 0;
-
-    /** Taps through the site's menus by label, e.g. Market Result > DIPC Output Displays > DIPC LMPs. */
-    private void goPath(String[] path, boolean thenCards) {
+    /** Website menu navigation for other pages (Market Result, Status...). */
+    private void goPath(String[] path) {
         if (phase != Phase.READY) {
             toast("Sign in first");
             return;
         }
+        lmpFlow = false;
         lastPath = path;
-        if (screen != Screen.LMP) {
-            show(Screen.WEB);
-            toast("Opening " + path[path.length - 1] + "...");
-        }
-        final int token = ++navToken;
+        show(Screen.WEB);
+        toast("Opening " + path[path.length - 1] + "...");
+        fetcher().navigate(path, (ok, missing) -> {
+            if (!ok) toast("Couldn't find \"" + missing + "\" on the page. Use \u22ee > Show site menu items and send me a screenshot.");
+        });
+    }
+
+    // ------------------------------------------------------------------ SiteBridge (used by LmpFetcher)
+
+    @Override
+    public void inject() {
         cur().evaluateJavascript(mpiJs, null);
-        navStep(path, 0, 0, thenCards, token);
     }
 
-    private void navStep(String[] path, int i, int tries, boolean thenCards, int token) {
-        if (token != navToken) return;
-        if (i >= path.length) {
-            ev("opened " + path[path.length - 1]);
-            if (thenCards) h.postDelayed(() -> verifyLmpPage(0, token), 2000);
-            return;
-        }
-        js("__mpi.clickText(" + JSONObject.quote(path[i]) + ")", o -> {
-            if (token != navToken) return;
-            if (o != null && o.optBoolean("ok")) {
-                ev("menu: " + path[i]);
-                if (screen == Screen.LMP) lmpScreen.showLoading("Opening " + path[i] + "...");
-                h.postDelayed(() -> navStep(path, i + 1, 0, thenCards, token), navDelay);
-            } else if (tries < 25) {
-                // the site's menus can take a while to build after sign-in
-                h.postDelayed(() -> navStep(path, i, tries + 1, thenCards, token), 1000);
-            } else {
-                ev("menu item not found: " + path[i]);
-                if (screen == Screen.LMP) {
-                    lmpScreen.showError("Couldn't find \"" + path[i] + "\" on the MPI site.");
-                    return;
-                }
-                toast("Couldn't find \"" + path[i] + "\" on the page. Use the menu \u22ee > Show site menu items and send me a screenshot.");
-            }
-        });
+    @Override
+    public android.os.Handler handler() {
+        return h;
     }
 
-    /**
-     * Filters the DIPC LMP grid to the saved price node using the grid's funnel button,
-     * then falls back to the page's Price Node dropdown + Apply, then to filtering the cards.
-     */
-    private void applyNodeFilter(int tries, int token) {
-        if (token != navToken) return;
-        final String node = priceNode();
-        pendingFilter = node;
-        if (screen == Screen.LMP && tries == 0 && !lmpSilent) lmpScreen.showLoading("Filtering to " + node + "...");
-        cur().evaluateJavascript(mpiJs, null);
-        js("__mpi.filterButtons()", list -> {
-            if (token != navToken) return;
-            JSONArray items = list == null ? null : list.optJSONArray("items");
-            if ((items == null || items.length() == 0) && tries < 8) {
-                h.postDelayed(() -> applyNodeFilter(tries + 1, token), 1000);
-                return;
-            }
-            js("__mpi.inlineOpen()", open -> {
-                if (token != navToken) return;
-                if (open != null && open.optBoolean("ok")) {
-                    fillFunnel(node, 0, token); // filter row already showing; clicking would close it
-                    return;
-                }
-                ev("grid filter buttons: " + (items == null ? "none" : items.toString()));
-                js("__mpi.clickFunnel()", o -> {
-                    if (token != navToken) return;
-                    ev("funnel: " + (o == null ? "error" : o.toString()));
-                    h.postDelayed(() -> fillFunnel(node, 0, token), 900);
-                });
-            });
-        });
-    }
-
-    private void fillFunnel(String node, int tries, int token) {
-        if (token != navToken) return;
-        js("__mpi.fillColumnFilter(\"Price Node\"," + JSONObject.quote(node) + ")", o -> {
-            if (token != navToken) return;
-            if (o != null && o.optBoolean("ok")) {
-                ev("price node filter set to " + node + " via " + o.optString("how")
-                        + (o.optString("pressed").isEmpty() ? "" : " (" + o.optString("pressed") + ")"));
-                h.postDelayed(() -> waitForGrid(0, token), 2000);
-            } else if (tries < 3) {
-                h.postDelayed(() -> fillFunnel(node, tries + 1, token), 800);
-            } else {
-                ev("funnel filter box not found - trying the Price Node dropdown");
-                js("__mpi.selectAndApply(\"Price Node\"," + JSONObject.quote(node) + ")", r -> {
-                    ev("dropdown: " + (r == null ? "error" : r.toString()));
-                    h.postDelayed(() -> waitForGrid(0, token), 2000);
-                });
-            }
-        });
-    }
-
-    /** After opening a data page, wait for its grid to fill and then show it as cards. */
-    private void waitForGrid(int tries, int token) {
-        if (token != navToken) return;
-        cur().evaluateJavascript(mpiJs, null);
-        js("__mpi.grid(" + JSONObject.quote(pendingFilter != null ? pendingFilter : priceNode()) + ")", o -> {
-            if (token != navToken) return;
-            JSONArray rows = o == null ? null : o.optJSONArray("rows");
-            boolean hasNode = pendingFilter == null;
-            for (int i = 0; !hasNode && rows != null && i < rows.length(); i++) {
-                if (rows.optJSONArray(i) != null
-                        && rows.optJSONArray(i).toString().toLowerCase(Locale.ROOT).contains(pendingFilter.toLowerCase(Locale.ROOT))) {
-                    hasNode = true;
-                }
-            }
-            if (rows != null && rows.length() > 0 && (hasNode || tries >= 12)) {
-                if (!hasNode) ev("filtered rows for " + pendingFilter + " not visible yet");
-                if (lmpFlow) {
-                    String node = pendingFilter == null ? priceNode() : pendingFilter;
-                    pendingFilter = null;
-                    List<LmpScreen.Interval> fresh = parseLmp(o, node);
-                    if (fresh.isEmpty()) {
-                        lmpFail("No LMP rows for " + node + " were found on the page. The Price Node filter didn't apply.");
-                    } else {
-                        lmpRows.clear();
-                        lmpRows.addAll(fresh);
-                        lmpScreen.setData(node, lmpRows, false);
-                        lmpBusy = false;
-                        lmpSilent = false;
-                        lmpUpdatedAt = System.currentTimeMillis();
-                        lmpInfo();
-                        PriceAlerts.check(this, node, lmpRows);
-                        if (MonitorService.instance != null && PriceAlerts.anyOn(this)) {
-                            LmpScreen.Interval last = lmpRows.get(0);
-                            MonitorService.instance.updateStatus(PriceAlerts.summary(this, node)
-                                    + "  \u2022  " + last.time.substring(Math.max(0, last.time.lastIndexOf(' ') + 1))
-                                    + " Final \u20B1" + PriceAlerts.fmt(last.fin));
-                        }
-                    }
-                } else {
-                    openCards();
-                }
-            } else if (tries < 20) {
-                h.postDelayed(() -> waitForGrid(tries + 1, token), 1000);
-            } else if (lmpFlow) {
-                lmpFail("The LMP page opened but its data didn't load.");
-            } else {
-                toast("The page opened, but no data table showed up yet. Tap the cards icon once it loads.");
-            }
-        });
+    @Override
+    public void log(String msg) {
+        ev(msg);
     }
 
     private void show(Screen s) {
@@ -1938,7 +1539,7 @@ public class MainActivity extends AppCompatActivity {
 
     private void openCards() {
         cur().evaluateJavascript(mpiJs, null);
-        js("__mpi.grid(" + JSONObject.quote(pendingFilter != null ? pendingFilter : priceNode()) + ")", o -> {
+        js("__mpi.grid(" + JSONObject.quote(priceNode()) + ")", o -> {
             JSONArray rows = o == null ? null : o.optJSONArray("rows");
             if (o == null || !o.optBoolean("ok") || rows == null || rows.length() == 0) {
                 toast("No table found on this page");
@@ -1979,10 +1580,6 @@ public class MainActivity extends AppCompatActivity {
             if (list.isEmpty()) {
                 toast("This table has no readable columns");
                 return;
-            }
-            if (pendingFilter != null && cardSearch != null) {
-                cardSearch.setText(pendingFilter);
-                pendingFilter = null;
             }
             cardAdapter.set(list);
             String total = o.optString("total", "");

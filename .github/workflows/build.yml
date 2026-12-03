@@ -24,7 +24,19 @@ jobs:
           gradle-version: 8.7
 
       - name: Build debug APK
-        run: gradle assembleDebug --no-daemon
+        run: |
+          set -o pipefail
+          gradle assembleDebug --no-daemon 2>&1 | tee build.log
+
+      - name: Publish build log when the build fails
+        if: failure()
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          grep -E "error:|e: |FAILURE|What went wrong" -A3 build.log | head -200 > build-errors.txt || true
+          gh release delete build-log --yes --cleanup-tag || true
+          gh release create build-log build.log build-errors.txt --prerelease \
+            --title "Last failed build log" --notes "Compiler output of the last failed build."
 
       - name: Rename APK
         run: cp app/build/outputs/apk/debug/app-debug.apk MPI.apk

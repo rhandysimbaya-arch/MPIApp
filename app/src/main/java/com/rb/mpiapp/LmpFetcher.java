@@ -1,0 +1,268 @@
+package com.rb.mpiapp;
+
+import android.content.Context;
+
+import org.json.JSONArray;
+import org.json.JSONObject;
+
+import java.util.List;
+
+/**
+ * Gets DIPC LMP rows out of the MPI website, step by step:
+ * menu (Market Result > DIPC Output Displays > DIPC LMPs) -> check the right page opened ->
+ * set Interval End and Apply -> filter Price Node with the grid's InLine filter -> read the rows.
+ * Each run has a token; starting a new run cancels the old one.
+ */
+final class LmpFetcher {
+
+    interface Listener {
+        /** A status line for the loading screen (only sent for visible, non-silent runs). */
+        void progress(String msg);
+
+        void rows(String node, List<LmpScreen.Interval> rows);
+
+        /** silent = it was a background refresh, so older data can stay on screen. */
+        void failed(String msg, boolean silent);
+    }
+
+    /** Result of plain menu navigation (no data reading). */
+    interface NavDone {
+        void done(boolean ok, String missingItem);
+    }
+
+    static final String[] LMP_PATH = {"Market Result", "DIPC Output Displays", "DIPC LMPs"};
+
+    private final Context ctx;
+    private final SiteBridge site;
+    private final Listener out;
+
+    private int token = 0;
+    private int navDelay = 1500, navAttempt = 0;
+    private boolean busy = false, silent = false;
+    private String target = "";
+
+    LmpFetcher(Context ctx, SiteBridge site, Listener out) {
+        this.ctx = ctx;
+        this.site = site;
+        this.out = out;
+    }
+
+    boolean busy() {
+        return busy;
+    }
+
+    /** The Interval End used by the last run. */
+    String target() {
+        return target;
+    }
+
+    void cancel() {
+        token++;
+        busy = false;
+    }
+
+    // ------------------------------------------------------------------ entry points
+
+    /** Visible run: open DIPC LMPs if needed, then filter and read. */
+    void open() {
+        start(false);
+    }
+
+    /** Background refresh every minute: same steps, but keeps the current screen. */
+    void refresh() {
+        start(true);
+    }
+
+    private void start(boolean quiet) {
+        busy = true;
+        silent = quiet;
+        navAttempt = 0;
+        navDelay = 1500;
+        final int t = ++token;
+        site.inject();
+        site.js("__mpi.isLmpPage()", o -> {
+            if (t != token) return;
+            if (o != null && o.optBoolean("ok")) {
+                if (!quiet) site.log("already on DIPC LMPs");
+                applyIntervalEnd(0, t);
+            } else {
+                walk(LMP_PATH, 0, 0, t, (ok, missing) -> {
+                    if (ok) site.handler().postDelayed(() -> verifyPage(0, t), 2000);
+                    else fail("Couldn't find \"" + missing + "\" on the MPI site.");
+                });
+            }
+        });
+    }
+
+    /** Plain menu navigation for other pages (e.g. Status). Cancels any LMP run. */
+    void navigate(String[] path, NavDone done) {
+        busy = false;
+        final int t = ++token;
+        site.inject();
+        walk(path, 0, 0, t, done);
+    }
+
+    // ------------------------------------------------------------------ steps
+
+    /** Taps one menu label at a time, retrying while the site builds its menus. */
+    private void walk(String[] path, int i, int tries, int t, NavDone done) {
+        if (t != token) return;
+        if (i >= path.length) {
+            site.log("opened " + path[path.length - 1]);
+            done.done(true, null);
+            return;
+        }
+        site.js("__mpi.clickText(" + JSONObject.quote(path[i]) + ")", o -> {
+            if (t != token) return;
+            if (o != null && o.optBoolean("ok")) {
+                site.log("menu: " + path[i]);
+                progress("Opening " + path[i] + "...");
+                site.handler().postDelayed(() -> walk(path, i + 1, 0, t, done), navDelay);
+            } else if (tries < 25) {
+                site.handler().postDelayed(() -> walk(path, i, tries + 1, t, done), 1000);
+            } else {
+                site.log("menu item not found: " + path[i]);
+                done.done(false, path[i]);
+            }
+        });
+    }
+
+    /** Make sure DIPC LMPs really opened; otherwise walk the menu again, slower. */
+    private void verifyPage(int tries, int t) {
+        if (t != token) return;
+        site.inject();
+        site.js("__mpi.isLmpPage()", o -> {
+            if (t != token) return;
+            if (o != null && o.optBoolean("ok")) {
+                navAttempt = 0;
+                navDelay = 1500;
+                applyIntervalEnd(0, t);
+            } else if (tries < 4) {
+                site.handler().postDelayed(() -> verifyPage(tries + 1, t), 1500);
+            } else if (navAttempt < 3) {
+                navAttempt++;
+                navDelay = 1500 + navAttempt * 1000;
+                site.log("not on DIPC LMPs (" + (o == null ? "?" : o.toString()) + ") - opening the menu again, attempt " + (navAttempt + 1));
+                progress("Reopening DIPC LMPs (try " + (navAttempt + 1) + ")...");
+                walk(LMP_PATH, 0, 0, t, (ok, missing) -> {
+                    if (ok) site.handler().postDelayed(() -> verifyPage(0, t), 2000);
+                    else fail("Couldn't find \"" + missing + "\" on the MPI site.");
+                });
+            } else {
+                navAttempt = 0;
+                navDelay = 1500;
+                fail("Couldn't open the DIPC LMPs page. The site opened a different display.");
+            }
+        });
+    }
+
+    private void applyIntervalEnd(int tries, int t) {
+        if (t != token) return;
+        final String want = LmpSettings.targetIntervalEnd();
+        target = want;
+        progress("Setting Interval End to " + want + "...");
+        site.inject();
+        site.js("__mpi.setIntervalEnd(" + JSONObject.quote(want) + ")", o -> {
+            if (t != token) return;
+            if (o != null && o.optBoolean("ok")) {
+                site.log("interval end " + o.optString("before") + " -> " + o.optString("now")
+                        + (o.optBoolean("applied") ? " (applied)" : " (no Apply button)"));
+                // the page reloads its grid after Apply
+                site.handler().postDelayed(() -> filterNode(0, t), 3500);
+            } else if (tries < 5) {
+                site.handler().postDelayed(() -> applyIntervalEnd(tries + 1, t), 1000);
+            } else {
+                site.log("Interval End box not found (" + (o == null ? "?" : o.optString("why")) + ")");
+                filterNode(0, t);
+            }
+        });
+    }
+
+    /** Price Node filter through the grid's InLine filter row (opens it if it is closed). */
+    private void filterNode(int tries, int t) {
+        if (t != token) return;
+        final String node = LmpSettings.priceNode(ctx);
+        if (tries == 0) progress("Filtering to " + node + "...");
+        site.inject();
+        site.js("__mpi.filterButtons()", list -> {
+            if (t != token) return;
+            JSONArray items = list == null ? null : list.optJSONArray("items");
+            if ((items == null || items.length() == 0) && tries < 8) {
+                site.handler().postDelayed(() -> filterNode(tries + 1, t), 1000);
+                return;
+            }
+            site.js("__mpi.inlineOpen()", open -> {
+                if (t != token) return;
+                if (open != null && open.optBoolean("ok")) {
+                    fillFilter(node, 0, t); // already showing; clicking the funnel would close it
+                    return;
+                }
+                site.log("grid filter buttons: " + (items == null ? "none" : items.toString()));
+                site.js("__mpi.clickFunnel()", o -> {
+                    if (t != token) return;
+                    site.log("funnel: " + (o == null ? "error" : o.toString()));
+                    site.handler().postDelayed(() -> fillFilter(node, 0, t), 900);
+                });
+            });
+        });
+    }
+
+    private void fillFilter(String node, int tries, int t) {
+        if (t != token) return;
+        site.js("__mpi.fillColumnFilter(\"Price Node\"," + JSONObject.quote(node) + ")", o -> {
+            if (t != token) return;
+            if (o != null && o.optBoolean("ok")) {
+                site.log("price node filter set to " + node + " via " + o.optString("how")
+                        + (o.optString("pressed").isEmpty() ? "" : " (" + o.optString("pressed") + ")"));
+                site.handler().postDelayed(() -> readRows(node, 0, t), 2000);
+            } else if (tries < 3) {
+                site.handler().postDelayed(() -> fillFilter(node, tries + 1, t), 800);
+            } else {
+                site.log("funnel filter box not found - trying the Price Node dropdown");
+                site.js("__mpi.selectAndApply(\"Price Node\"," + JSONObject.quote(node) + ")", r -> {
+                    site.log("dropdown: " + (r == null ? "error" : r.toString()));
+                    site.handler().postDelayed(() -> readRows(node, 0, t), 2000);
+                });
+            }
+        });
+    }
+
+    /** Waits until the grid shows the node's rows, then hands them over. */
+    private void readRows(String node, int tries, int t) {
+        if (t != token) return;
+        site.inject();
+        site.js("__mpi.grid(" + JSONObject.quote(node) + ")", o -> {
+            if (t != token) return;
+            JSONArray rows = o == null ? null : o.optJSONArray("rows");
+            boolean hasNode = LmpParser.mentions(o, node);
+            if (rows != null && rows.length() > 0 && (hasNode || tries >= 12)) {
+                if (!hasNode) site.log("filtered rows for " + node + " not visible yet");
+                List<LmpScreen.Interval> fresh = LmpParser.parse(o, node);
+                if (fresh.isEmpty()) {
+                    fail("No LMP rows for " + node + " were found on the page. The Price Node filter didn't apply.");
+                } else {
+                    busy = false;
+                    silent = false;
+                    out.rows(node, fresh);
+                }
+            } else if (tries < 20) {
+                site.handler().postDelayed(() -> readRows(node, tries + 1, t), 1000);
+            } else {
+                fail("The LMP page opened but its data didn't load.");
+            }
+        });
+    }
+
+    // ------------------------------------------------------------------ helpers
+
+    private void progress(String msg) {
+        if (!silent) out.progress(msg);
+    }
+
+    private void fail(String msg) {
+        boolean wasSilent = silent;
+        busy = false;
+        silent = false;
+        out.failed(msg, wasSilent);
+    }
+}

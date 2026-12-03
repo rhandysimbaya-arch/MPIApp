@@ -83,12 +83,6 @@ public class LmpScreen extends FrameLayout {
 
     private List<Interval> rows = new ArrayList<>();
     private TextView chartTitle, segLine, segBars;
-    private LinearLayout projCard, projList;
-    private final List<String> projTimes = new ArrayList<>();
-    private List<Forecast.Point> proj = new ArrayList<>();
-    private static final int PROJ_STEPS = 3;
-    private final java.util.Map<String, List<Forecast.Point>> projCols = new java.util.HashMap<>();
-    private static final java.text.SimpleDateFormat TF = new java.text.SimpleDateFormat("MM/dd/yyyy HH:mm", java.util.Locale.US);
     private boolean barMode = false;
     private final List<String> numericCols = new ArrayList<>();
     private final Set<String> shown = new LinkedHashSet<>();
@@ -191,25 +185,6 @@ public class LmpScreen extends FrameLayout {
         cp.topMargin = dp(6);
         chartCard.addView(chart, cp);
         content.addView(chartCard, lp(-1, -2, 12));
-
-        // ---- projection
-        projCard = card(c);
-        LinearLayout ph = row(c);
-        ph.addView(text(c, "Projection \u2022 next 30 min", 15, TEXT, true), new LinearLayout.LayoutParams(0, -2, 1));
-        TextView est = text(c, "ESTIMATE", 10, Color.WHITE, true);
-        est.setPadding(dp(8), dp(3), dp(8), dp(3));
-        est.setBackground(round(0xFF8E24AA, 10));
-        ph.addView(est);
-        projCard.addView(ph);
-        projList = new LinearLayout(c);
-        projList.setOrientation(LinearLayout.VERTICAL);
-        projList.setPadding(0, dp(8), 0, dp(4));
-        projCard.addView(projList);
-        TextView note = text(c, "Statistical trend estimate from the recent Final LMP intervals (80% range). "
-                + "Not an IEMOP forecast; it cannot anticipate sudden price spikes.", 11, GRAY, false);
-        projCard.addView(note);
-        // forecast is shown on the graph only
-        projCard.setVisibility(GONE);
 
         // ---- table
         LinearLayout tableHead = row(c);
@@ -336,86 +311,9 @@ public class LmpScreen extends FrameLayout {
 
         fillHero();
         fillStats();
-        // forecast removed at the user's request: proj/projTimes stay empty
         chart.setData(rows, selected);
         applyMode();
         buildTable();
-    }
-
-    /** Remembers Final LMP per interval across refreshes and projects the next intervals. */
-    private void computeProjection(String node) {
-        android.content.SharedPreferences sp = getContext().getSharedPreferences("lmphist", Context.MODE_PRIVATE);
-        java.util.TreeMap<Long, Double> hist = new java.util.TreeMap<>();
-        try {
-            org.json.JSONObject o = new org.json.JSONObject(sp.getString(node, "{}"));
-            java.util.Iterator<String> it = o.keys();
-            while (it.hasNext()) {
-                String k = it.next();
-                hist.put(Long.parseLong(k), o.getDouble(k));
-            }
-        } catch (Exception ignored) {
-        }
-        for (Interval r : rows) {
-            try {
-                java.util.Date d = TF.parse(r.time);
-                if (d != null && !Double.isNaN(r.fin)) hist.put(d.getTime(), r.fin);
-            } catch (Exception ignored) {
-            }
-        }
-        while (hist.size() > 288) hist.pollFirstEntry();
-        try {
-            org.json.JSONObject o = new org.json.JSONObject();
-            for (java.util.Map.Entry<Long, Double> e : hist.entrySet()) o.put(String.valueOf(e.getKey()), e.getValue());
-            sp.edit().putString(node, o.toString()).apply();
-        } catch (Exception ignored) {
-        }
-
-        proj = new ArrayList<>();
-        projTimes.clear();
-        if (hist.isEmpty()) {
-            showProjection();
-            return;
-        }
-        // use the latest run of intervals that are no more than 15 minutes apart
-        List<Long> keys = new ArrayList<>(hist.keySet());
-        int start = keys.size() - 1;
-        while (start > 0 && keys.get(start) - keys.get(start - 1) <= 15 * 60000L && keys.size() - start < 24) start--;
-        List<Double> series = new ArrayList<>();
-        for (int i = start; i < keys.size(); i++) series.add(hist.get(keys.get(i)));
-        proj = Forecast.project(series, PROJ_STEPS);
-        projCols.clear();
-        for (String k : numericCols) {
-            List<Double> col = new ArrayList<>();
-            for (int i = rows.size() - 1; i >= 0; i--) col.add(num(rows.get(i).cols.get(k)));
-            projCols.put(k, Forecast.project(col, PROJ_STEPS));
-        }
-        long last = keys.get(keys.size() - 1);
-        java.text.SimpleDateFormat hm = new java.text.SimpleDateFormat("HH:mm", java.util.Locale.US);
-        for (int h = 1; h <= proj.size(); h++) projTimes.add(hm.format(new java.util.Date(last + h * 5 * 60000L)));
-        showProjection();
-    }
-
-    private void showProjection() {
-        projList.removeAllViews();
-        projCard.setVisibility(GONE);
-        double latest = rows.isEmpty() ? Double.NaN : rows.get(0).fin;
-        for (int i = 0; i < proj.size(); i++) {
-            Forecast.Point fp = proj.get(i);
-            LinearLayout r = row(getContext());
-            r.setPadding(0, dp(6), 0, dp(6));
-            r.addView(text(getContext(), projTimes.get(i), 14, TEXT, true), new LinearLayout.LayoutParams(dp(64), -2));
-            String arrow = "";
-            int col = 0xFF8E24AA;
-            if (!Double.isNaN(latest)) {
-                if (fp.value > latest + 0.005) arrow = "\u25B2 ";
-                else if (fp.value < latest - 0.005) arrow = "\u25BC ";
-            }
-            r.addView(text(getContext(), arrow + money.format(fp.value), 15, col, true), new LinearLayout.LayoutParams(0, -2, 1));
-            TextView range = text(getContext(), money.format(fp.low) + " \u2013 " + money.format(fp.high), 12, GRAY, false);
-            range.setGravity(Gravity.END);
-            r.addView(range);
-            projList.addView(r);
-        }
     }
 
     private TextView segBtn(Context c, String label) {
@@ -681,9 +579,8 @@ public class LmpScreen extends FrameLayout {
 
         private float xOf(int i) {
             int n = data.size();
-            if (bars) return left() + (right() - left()) * (i + 0.5f) / Math.max(1, n + projTimes.size());
-            int total = n + proj.size();
-            return total <= 1 ? (left() + right()) / 2 : left() + (right() - left()) * i / (total - 1f);
+            if (bars) return left() + (right() - left()) * (i + 0.5f) / Math.max(1, n);
+            return n <= 1 ? (left() + right()) / 2 : left() + (right() - left()) * i / (n - 1f);
         }
 
         @Override
@@ -728,13 +625,6 @@ public class LmpScreen extends FrameLayout {
                     mn = Math.min(mn, v);
                     mx = Math.max(mx, v);
                 }
-            for (String k : cols) {
-                List<Forecast.Point> fl = projCols.get(k);
-                if (fl != null) for (Forecast.Point fp : fl) {
-                    mn = Math.min(mn, fp.value);
-                    mx = Math.max(mx, fp.value);
-                }
-            }
             if (n == 0 || mx == -Double.MAX_VALUE) {
                 p.setColor(GRAY);
                 p.setTextSize(dp(12));
@@ -763,8 +653,7 @@ public class LmpScreen extends FrameLayout {
                 c.drawLine(left, zeroY, right, zeroY, p);
             }
 
-            int fsteps = projTimes.size();
-            float slot = (right - left) / (n + fsteps);
+            float slot = (right - left) / n;
             if (sel >= 0 && sel < n) {
                 p.setColor(0x220F4271);
                 c.drawRect(left + slot * sel, top - dp(8), left + slot * (sel + 1), bottom, p);
@@ -779,40 +668,6 @@ public class LmpScreen extends FrameLayout {
                     int col = PALETTE[k % PALETTE.length];
                     p.setColor(sel < 0 || i == sel ? col : (col & 0x00FFFFFF) | 0x66000000);
                     c.drawRect(gx + bw * k + bw * 0.08f, Math.min(y, zeroY), gx + bw * (k + 1) - bw * 0.08f, Math.max(y, zeroY), p);
-                }
-            }
-
-            // forecast bars: dashed outlines, light fill
-            if (fsteps > 0) {
-                float gap = left + slot * n;
-                p.setColor(0x558E24AA);
-                p.setStrokeWidth(dp(1));
-                c.drawLine(gap, top - dp(6), gap, bottom, p);
-                DashPathEffect dash = new DashPathEffect(new float[]{dp(4), dp(3)}, 0);
-                for (int f = 0; f < fsteps; f++) {
-                    float gx = left + slot * (n + f) + (slot - group) / 2;
-                    for (int k = 0; k < cols.size(); k++) {
-                        List<Forecast.Point> fl = projCols.get(cols.get(k));
-                        if (fl == null || f >= fl.size()) continue;
-                        double v = fl.get(f).value;
-                        float y = (float) (bottom - (v - MN) / (MX - MN) * (bottom - top));
-                        int col = PALETTE[k % PALETTE.length];
-                        RectF r = new RectF(gx + bw * k + bw * 0.08f, Math.min(y, zeroY), gx + bw * (k + 1) - bw * 0.08f, Math.max(y, zeroY));
-                        p.setStyle(Paint.Style.FILL);
-                        p.setColor((col & 0x00FFFFFF) | 0x22000000);
-                        c.drawRect(r, p);
-                        p.setStyle(Paint.Style.STROKE);
-                        p.setStrokeWidth(dp(1.5f));
-                        p.setPathEffect(dash);
-                        p.setColor(col);
-                        c.drawRect(r, p);
-                        p.setPathEffect(null);
-                        p.setStyle(Paint.Style.FILL);
-                    }
-                    p.setTextSize(dp(10));
-                    p.setTextAlign(Paint.Align.CENTER);
-                    p.setColor(0xFF8E24AA);
-                    c.drawText(projTimes.get(f), left + slot * (n + f + 0.5f), h - dp(8), p);
                 }
             }
 
@@ -871,10 +726,6 @@ public class LmpScreen extends FrameLayout {
                 if (Double.isNaN(it.fin)) continue;
                 mn = Math.min(mn, it.fin);
                 mx = Math.max(mx, it.fin);
-            }
-            for (Forecast.Point fp : proj) {
-                mn = Math.min(mn, fp.low);
-                mx = Math.max(mx, fp.high);
             }
             if (n == 0 || mn == Double.MAX_VALUE) {
                 p.setColor(GRAY);
@@ -948,53 +799,8 @@ public class LmpScreen extends FrameLayout {
                 p.setStyle(Paint.Style.FILL);
             }
 
-            // projection: shaded 80% range + dashed line from the last actual point
-            if (!proj.isEmpty() && n > 0 && !Float.isNaN(ys[n - 1])) {
-                Path band = new Path(), pl = new Path();
-                band.moveTo(xs[n - 1], ys[n - 1]);
-                pl.moveTo(xs[n - 1], ys[n - 1]);
-                for (int k = 0; k < proj.size(); k++) {
-                    float x = xOf(n + k);
-                    band.lineTo(x, (float) (bottom - (proj.get(k).high - MN) / (MX - MN) * (bottom - top)));
-                    pl.lineTo(x, (float) (bottom - (proj.get(k).value - MN) / (MX - MN) * (bottom - top)));
-                }
-                for (int k = proj.size() - 1; k >= 0; k--) {
-                    band.lineTo(xOf(n + k), (float) (bottom - (proj.get(k).low - MN) / (MX - MN) * (bottom - top)));
-                }
-                band.close();
-                p.setStyle(Paint.Style.FILL);
-                p.setColor(0x228E24AA);
-                c.drawPath(band, p);
-                p.setStyle(Paint.Style.STROKE);
-                p.setStrokeWidth(dp(2));
-                p.setColor(0xFF8E24AA);
-                p.setPathEffect(new DashPathEffect(new float[]{dp(6), dp(4)}, 0));
-                c.drawPath(pl, p);
-                p.setPathEffect(null);
-                p.setStyle(Paint.Style.FILL);
-                p.setTextAlign(Paint.Align.CENTER);
-                float pslot = (right - left) / Math.max(1, n + proj.size() - 1f);
-                int pevery = pslot >= dp(30) ? 1 : (int) Math.ceil(dp(30) / pslot);
-                for (int k = 0; k < proj.size(); k++) {
-                    float x = xOf(n + k);
-                    float y = (float) (bottom - (proj.get(k).value - MN) / (MX - MN) * (bottom - top));
-                    p.setColor(Color.WHITE);
-                    c.drawCircle(x, y, dp(4), p);
-                    p.setColor(0xFF8E24AA);
-                    c.drawCircle(x, y, dp(2.5f), p);
-                    if ((n + k) % pevery == 0 || k == proj.size() - 1) {
-                        p.setTextSize(dp(10));
-                        c.drawText(k < projTimes.size() ? projTimes.get(k) : "", x, h - dp(8), p);
-                    }
-                }
-                // divider between actual and projected
-                p.setColor(0x558E24AA);
-                p.setStrokeWidth(dp(1));
-                c.drawLine(xs[n - 1], top - dp(6), xs[n - 1], bottom, p);
-            }
-
             // points, value labels, time labels
-            int tot = n + proj.size();
+            int tot = n;
             boolean roomy = tot <= 1 || (right - left) / (tot - 1f) >= dp(30);
             int every = roomy ? 1 : (int) Math.ceil(dp(30) / ((right - left) / Math.max(1, tot - 1f)));
             for (int i = 0; i < n; i++) {
