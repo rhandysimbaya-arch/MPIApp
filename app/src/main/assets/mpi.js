@@ -90,7 +90,7 @@
         var a = ds[k].querySelectorAll('a,button,span,div,td,input[type=button],input[type=submit]');
         for (var i = 0; i < a.length; i++) {
           var t = ((a[i].innerText || a[i].value || '') + '').trim();
-          if (/^log\s*off$/i.test(t) && vis(a[i])) {
+          if (/^(log\s*off|log\s*out|sign\s*out)$/i.test(t) && vis(a[i])) {
             if (!best || a[i].contains(best) === false && best.contains(a[i])) best = a[i];
           }
         }

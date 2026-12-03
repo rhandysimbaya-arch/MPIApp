@@ -192,7 +192,7 @@ public class MainActivity extends AppCompatActivity {
                 } else if (cur().canGoBack()) {
                     cur().goBack();
                 } else {
-                    finish();
+                    moveTaskToBack(true);
                 }
             }
         });
@@ -202,7 +202,7 @@ public class MainActivity extends AppCompatActivity {
         show(Screen.WEB);
         web.loadUrl(BASE);
         h.postDelayed(monitor, 4000);
-        h.postDelayed(this::pollState, 1200);
+        schedulePoll(1200);
     }
 
     @Override
@@ -222,6 +222,10 @@ public class MainActivity extends AppCompatActivity {
         @Override
         public void run() {
             try {
+                if (!popups.isEmpty() || phase == Phase.READY) {
+                    h.postDelayed(this, 4000);
+                    return;
+                }
                 WebView w = cur();
                 int p = w.getProgress();
                 if (p >= 100) {
@@ -565,6 +569,7 @@ public class MainActivity extends AppCompatActivity {
                 t.setWebView(pop);
                 resultMsg.sendToTarget();
                 show(screen);
+                if (phase != Phase.READY) schedulePoll(1500);
                 return true;
             }
 
@@ -720,11 +725,12 @@ public class MainActivity extends AppCompatActivity {
                 showLoginForm(loadError.isEmpty()
                         ? "The sign-in page isn't ready (nothing loaded). Tap Login to retry, or use website login to see what the site shows."
                         : loadError + " Use website login to pick your certificate.");
-                web.loadUrl(BASE);
+                String cu = cur().getUrl();
+                if (popups.isEmpty() && (cu == null || cu.equals("about:blank"))) web.loadUrl(BASE);
                 return;
             }
             phaseStart = System.currentTimeMillis();
-            h.postDelayed(this::pollState, 1000);
+            schedulePoll(1000);
         });
     }
 
@@ -768,11 +774,19 @@ public class MainActivity extends AppCompatActivity {
         phaseStart = System.currentTimeMillis();
         loginOverlay.setVisibility(View.GONE);
         show(Screen.WEB);
-        h.postDelayed(this::pollState, 1000);
+        schedulePoll(1000);
+    }
+
+    private final Runnable pollTask = this::pollState;
+
+    /** One polling loop only: re-posting replaces any pending check. */
+    private void schedulePoll(long ms) {
+        h.removeCallbacks(pollTask);
+        h.postDelayed(pollTask, ms);
     }
 
     private void pollState() {
-        if (phase == Phase.READY || phase == Phase.NEED_LOGIN) return;
+        if (phase == Phase.READY) return;
         js("__mpi.state()", o -> {
             boolean app = o != null && o.optBoolean("app");
             boolean login = o != null && o.optBoolean("login");
@@ -795,12 +809,15 @@ public class MainActivity extends AppCompatActivity {
                     inPass.setText("");
                     showLoginForm("Sign-in did not complete. Check your username and password.");
                 }
-            } else if (phase == Phase.WEB_LOGIN) {
-                if (app) enterReady();
+            } else if (phase == Phase.WEB_LOGIN || phase == Phase.NEED_LOGIN) {
+                // Keep watching even while our login screen is up: the site may sign in by
+                // certificate on its own and open the main page in a new window.
+                if (app) {
+                    ev("main page detected - showing it");
+                    enterReady();
+                }
             }
-            if (phase == Phase.CHECK || phase == Phase.LOGGING_IN || phase == Phase.WEB_LOGIN) {
-                h.postDelayed(this::pollState, 1000);
-            }
+            if (phase != Phase.READY) schedulePoll(1500);
         });
     }
 
@@ -822,6 +839,14 @@ public class MainActivity extends AppCompatActivity {
     }
 
     private void signOut() {
+        showChecking("Signing out...");
+        js("__mpi.logoff()", o -> {
+            ev("site logoff " + (o != null && o.optBoolean("ok") ? "clicked" : "not found"));
+            h.postDelayed(this::finishSignOut, 2000);
+        });
+    }
+
+    private void finishSignOut() {
         CookieManager.getInstance().removeAllCookies(null);
         CookieManager.getInstance().flush();
         WebStorage.getInstance().deleteAllData();
@@ -831,7 +856,7 @@ public class MainActivity extends AppCompatActivity {
         closeAllPopups();
         web.loadUrl("about:blank");
         h.postDelayed(() -> web.loadUrl(BASE), 300);
-        h.postDelayed(this::pollState, 1800);
+        schedulePoll(1800);
     }
 
     // ------------------------------------------------------------------ toolbar
