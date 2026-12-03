@@ -159,6 +159,65 @@
       return JSON.stringify({ ok: true, text: (target.innerText || '').trim().substring(0, 60) });
     },
 
+    // Fill a filter field identified by its on-screen label (e.g. "Price Node") and apply it.
+    setField: function (label, value) {
+      function norm(x) { return (x || '').toLowerCase().replace(/[^a-z0-9]/g, ''); }
+      var want = norm(label), ds = docs(), lab = null;
+      for (var k = 0; k < ds.length && !lab; k++) {
+        var els = ds[k].querySelectorAll('label,td,th,span,div,b');
+        for (var i = 0; i < els.length; i++) {
+          var t = norm(els[i].innerText || els[i].textContent);
+          if (vis(els[i]) && (t === want || (t.indexOf(want) === 0 && t.length <= want.length + 2))) {
+            if (!lab || lab.contains(els[i])) lab = els[i];
+          }
+        }
+      }
+      if (!lab) return JSON.stringify({ ok: false, why: 'label not found' });
+      var d = lab.ownerDocument, w = d.defaultView || window, field = null;
+      if (lab.htmlFor) field = d.getElementById(lab.htmlFor);
+      if (!field) {
+        // first visible input/select after the label in document order
+        var all = d.querySelectorAll('input:not([type=hidden]),select,textarea');
+        for (var j = 0; j < all.length; j++) {
+          if (vis(all[j]) && (lab.compareDocumentPosition(all[j]) & 4)) { field = all[j]; break; }
+        }
+      }
+      if (!field) return JSON.stringify({ ok: false, why: 'field not found' });
+      var how = 'input';
+      try {
+        var reg = w.dijit && w.dijit.registry, wid = reg && reg.getEnclosingWidget(field);
+        if (wid && wid.set) {
+          if (wid.store || wid.displayedValue !== undefined) wid.set('displayedValue', value); else wid.set('value', value);
+          how = 'widget';
+        }
+      } catch (e) {}
+      if (how === 'input') {
+        if (field.tagName === 'SELECT') {
+          for (var o = 0; o < field.options.length; o++) {
+            if (norm(field.options[o].text).indexOf(norm(value)) >= 0) { field.selectedIndex = o; how = 'select'; break; }
+          }
+          field.dispatchEvent(new w.Event('change', { bubbles: true }));
+        } else {
+          setVal(field, value);
+          field.dispatchEvent(new w.KeyboardEvent('keyup', { bubbles: true, key: 'Enter', keyCode: 13 }));
+        }
+      }
+      field.dispatchEvent(new w.KeyboardEvent('keydown', { bubbles: true, key: 'Enter', keyCode: 13 }));
+      // press the page's apply/retrieve button if there is one
+      var btns = d.querySelectorAll('button,input[type=button],input[type=submit],.dijitButton,[role=button],a');
+      var pressed = '';
+      for (var b = 0; b < btns.length; b++) {
+        var bt = ((btns[b].innerText || btns[b].value || btns[b].title || '') + '').trim();
+        if (vis(btns[b]) && /^(apply|retrieve|search|refresh|go|query|filter|submit|display|show|view|load|get data)$/i.test(bt)) {
+          ['mousedown', 'mouseup', 'click'].forEach(function (n) {
+            btns[b].dispatchEvent(new w.MouseEvent(n, { bubbles: true, cancelable: true, view: w }));
+          });
+          pressed = bt; break;
+        }
+      }
+      return JSON.stringify({ ok: true, how: how, pressed: pressed });
+    },
+
     // Visible menu labels, for diagnostics.
     menus: function () {
       var ds = docs(), out = [];

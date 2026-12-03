@@ -875,6 +875,10 @@ public class MainActivity extends AppCompatActivity {
         ref.setIcon(tinted(R.drawable.ic_refresh, Color.WHITE));
         ref.setShowAsAction(MenuItem.SHOW_AS_ACTION_ALWAYS);
 
+        MenuItem out = m.add(0, 5, 9, "Logout");
+        out.setIcon(tinted(R.drawable.ic_logout, Color.WHITE));
+        out.setShowAsAction(MenuItem.SHOW_AS_ACTION_ALWAYS);
+        m.add(0, 12, 2, "Change price node").setShowAsAction(MenuItem.SHOW_AS_ACTION_NEVER);
         MenuItem lmp = m.add(0, 9, 0, "LMPs");
         lmp.setShowAsAction(MenuItem.SHOW_AS_ACTION_ALWAYS | MenuItem.SHOW_AS_ACTION_WITH_TEXT);
         m.add(0, 7, 1, "Market Result").setShowAsAction(MenuItem.SHOW_AS_ACTION_NEVER);
@@ -882,7 +886,6 @@ public class MainActivity extends AppCompatActivity {
         m.add(0, 10, 2, "DIPC LMPs").setShowAsAction(MenuItem.SHOW_AS_ACTION_NEVER);
         m.add(0, 11, 2, "Show site menu items").setShowAsAction(MenuItem.SHOW_AS_ACTION_NEVER);
         m.add(0, 4, 3, "Home (Status)").setShowAsAction(MenuItem.SHOW_AS_ACTION_NEVER);
-        m.add(0, 5, 4, "Sign out").setShowAsAction(MenuItem.SHOW_AS_ACTION_NEVER);
         m.add(0, 6, 5, "Choose certificate again").setShowAsAction(MenuItem.SHOW_AS_ACTION_NEVER);
         return true;
     }
@@ -927,6 +930,18 @@ public class MainActivity extends AppCompatActivity {
             case 10:
                 goPath(new String[]{"Market Result", "DIPC Output Displays", "DIPC LMPs"}, true);
                 return true;
+            case 12:
+                final EditText in = new EditText(this);
+                in.setText(priceNode());
+                in.setSingleLine(true);
+                new AlertDialog.Builder(this).setTitle("Price node for LMPs").setView(in)
+                        .setPositiveButton("Save", (d, w) -> {
+                            String v = in.getText().toString().trim();
+                            prefs.edit().putString("priceNode", v.isEmpty() ? DEFAULT_NODE : v).apply();
+                            toast("Price node: " + priceNode());
+                        })
+                        .setNegativeButton("Cancel", null).show();
+                return true;
             case 11:
                 js("__mpi.menus()", o -> {
                     JSONArray a = o == null ? null : o.optJSONArray("items");
@@ -938,7 +953,10 @@ public class MainActivity extends AppCompatActivity {
                 });
                 return true;
             case 5:
-                signOut();
+                new AlertDialog.Builder(this).setTitle("Logout")
+                        .setMessage("Sign out of MPI UIP?")
+                        .setPositiveButton("Logout", (d, w) -> signOut())
+                        .setNegativeButton("Cancel", null).show();
                 return true;
             case 6:
                 prefs.edit().remove("certAlias").apply();
@@ -951,6 +969,13 @@ public class MainActivity extends AppCompatActivity {
     }
 
     // ------------------------------------------------------------------ site navigation
+
+    private static final String DEFAULT_NODE = "14SRL_T1L1";
+    private String pendingFilter = null;
+
+    private String priceNode() {
+        return prefs.getString("priceNode", DEFAULT_NODE);
+    }
 
     private String[] lastPath;
     private int navToken = 0;
@@ -973,7 +998,7 @@ public class MainActivity extends AppCompatActivity {
         if (token != navToken) return;
         if (i >= path.length) {
             ev("opened " + path[path.length - 1]);
-            if (thenCards) waitForGrid(0, token);
+            if (thenCards) h.postDelayed(() -> applyNodeFilter(0, token), 1500);
             return;
         }
         js("__mpi.clickText(" + JSONObject.quote(path[i]) + ")", o -> {
@@ -986,6 +1011,27 @@ public class MainActivity extends AppCompatActivity {
             } else {
                 ev("menu item not found: " + path[i]);
                 toast("Couldn't find \"" + path[i] + "\" on the page. Use the menu \u22ee > Show site menu items and send me a screenshot.");
+            }
+        });
+    }
+
+    /** Puts the saved price node into the page's "Price Node" filter, then waits for data. */
+    private void applyNodeFilter(int tries, int token) {
+        if (token != navToken) return;
+        final String node = priceNode();
+        pendingFilter = node;
+        cur().evaluateJavascript(mpiJs, null);
+        js("__mpi.setField(\"Price Node\"," + JSONObject.quote(node) + ")", o -> {
+            if (token != navToken) return;
+            if (o != null && o.optBoolean("ok")) {
+                ev("price node set to " + node + " (" + o.optString("how") + ", button: "
+                        + (o.optString("pressed").isEmpty() ? "none" : o.optString("pressed")) + ")");
+                h.postDelayed(() -> waitForGrid(0, token), 1500);
+            } else if (tries < 5) {
+                h.postDelayed(() -> applyNodeFilter(tries + 1, token), 1000);
+            } else {
+                ev("Price Node field not found (" + (o == null ? "?" : o.optString("why")) + ") - filtering cards instead");
+                waitForGrid(0, token);
             }
         });
     }
@@ -1191,6 +1237,10 @@ public class MainActivity extends AppCompatActivity {
             if (list.isEmpty()) {
                 toast("This table has no readable columns");
                 return;
+            }
+            if (pendingFilter != null && cardSearch != null) {
+                cardSearch.setText(pendingFilter);
+                pendingFilter = null;
             }
             cardAdapter.set(list);
             String total = o.optString("total", "");
