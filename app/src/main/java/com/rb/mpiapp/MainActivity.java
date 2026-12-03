@@ -1322,13 +1322,19 @@ public class MainActivity extends AppCompatActivity {
                 lmpScreen.setInfo("Updating\u2026  Interval End " + targetIntervalEnd());
                 applyIntervalEnd(0, ++navToken);
             }
-            h.postDelayed(this, 60000);
+            h.postDelayed(this, msToNextMinute());
         }
     };
 
+    /** Time until the next whole minute (hh:mm:00), plus a moment so the clock has ticked over. */
+    private static long msToNextMinute() {
+        long now = System.currentTimeMillis();
+        return 60000 - (now % 60000) + 300;
+    }
+
     private void lmpInfo() {
-        String t = new java.text.SimpleDateFormat("h:mm:ss a", Locale.US).format(new java.util.Date(lmpUpdatedAt));
-        lmpScreen.setInfo("Interval End " + lmpTarget + "  \u2022  Updated " + t + "  \u2022  auto every 1 min");
+        String t = new java.text.SimpleDateFormat("h:mm a", Locale.US).format(new java.util.Date(lmpUpdatedAt - lmpUpdatedAt % 60000));
+        lmpScreen.setInfo("Interval End " + lmpTarget + "  \u2022  Updated " + t + "  \u2022  auto every minute");
     }
 
     // ------------------------------------------------------------------ native LMP screen
@@ -1353,7 +1359,7 @@ public class MainActivity extends AppCompatActivity {
             }
         });
         h.removeCallbacks(lmpTicker);
-        h.postDelayed(lmpTicker, 60000);
+        h.postDelayed(lmpTicker, msToNextMinute());
     }
 
     /** Shows the error with the filter-related events and a description of the page's filter controls. */
@@ -1387,42 +1393,90 @@ public class MainActivity extends AppCompatActivity {
         box.setOrientation(LinearLayout.VERTICAL);
         box.setPadding(dp(24), dp(4), dp(24), 0);
         TextView sub = new TextView(this);
-        sub.setText("Enter the price node to show in DIPC LMPs, for example 14SRL_T1L1.");
+        sub.setText("Choose the price node to show in DIPC LMPs. You can also type another node.");
         sub.setTextColor(0xFF6B7685);
         sub.setTextSize(14);
         box.addView(sub);
+
         com.google.android.material.textfield.TextInputLayout til = new com.google.android.material.textfield.TextInputLayout(
                 this, null, com.google.android.material.R.attr.textInputOutlinedStyle);
         til.setHint("Price node");
         til.setBoxStrokeColor(0xFF0F4271);
         til.setHintTextColor(android.content.res.ColorStateList.valueOf(0xFF0F4271));
-        til.setEndIconMode(com.google.android.material.textfield.TextInputLayout.END_ICON_CLEAR_TEXT);
-        final com.google.android.material.textfield.TextInputEditText in = new com.google.android.material.textfield.TextInputEditText(til.getContext());
-        in.setText(priceNode());
+        til.setEndIconMode(com.google.android.material.textfield.TextInputLayout.END_ICON_DROPDOWN_MENU);
+        til.setEndIconTintList(android.content.res.ColorStateList.valueOf(0xFF0F4271));
+        final com.google.android.material.textfield.MaterialAutoCompleteTextView in =
+                new com.google.android.material.textfield.MaterialAutoCompleteTextView(til.getContext());
+        final List<String> nodes = nodeList();
+        android.widget.ArrayAdapter<String> ad = new android.widget.ArrayAdapter<String>(this, android.R.layout.simple_list_item_1, nodes) {
+            @Override
+            public android.widget.Filter getFilter() {
+                // always show the whole list, not only matches of what is typed
+                return new android.widget.Filter() {
+                    protected FilterResults performFiltering(CharSequence c) {
+                        FilterResults r = new FilterResults();
+                        r.values = nodes;
+                        r.count = nodes.size();
+                        return r;
+                    }
+
+                    protected void publishResults(CharSequence c, FilterResults r) {
+                        notifyDataSetChanged();
+                    }
+                };
+            }
+
+            @Override
+            public View getView(int pos, View cv, android.view.ViewGroup parent) {
+                TextView t = (TextView) super.getView(pos, cv, parent);
+                String n = getItem(pos);
+                boolean cur = n != null && n.equals(priceNode());
+                t.setText(n + (DEFAULT_NODE.equals(n) ? "   (default)" : ""));
+                t.setTextColor(0xFF0F4271);
+                t.setTypeface(cur ? android.graphics.Typeface.DEFAULT_BOLD : android.graphics.Typeface.DEFAULT);
+                t.setPadding(dp(16), dp(14), dp(16), dp(14));
+                return t;
+            }
+        };
+        in.setAdapter(ad);
+        in.setText(priceNode(), false);
         in.setSingleLine(true);
+        in.setThreshold(0);
         in.setInputType(android.text.InputType.TYPE_CLASS_TEXT | android.text.InputType.TYPE_TEXT_FLAG_CAP_CHARACTERS);
         in.setFilters(new android.text.InputFilter[]{new android.text.InputFilter.AllCaps()});
-        in.setSelectAllOnFocus(true);
+        in.setDropDownBackgroundDrawable(androidx.core.content.ContextCompat.getDrawable(this, R.drawable.bg_popup));
+        in.setOnItemClickListener((parent, view, pos, id) -> in.setText(nodes.get(pos), false));
+        in.setOnClickListener(v -> in.showDropDown());
         til.addView(in);
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1, -2);
         lp.topMargin = dp(14);
         box.addView(til, lp);
+
         androidx.appcompat.app.AlertDialog dlg = new com.google.android.material.dialog.MaterialAlertDialogBuilder(this)
                 .setTitle("Price node")
                 .setIcon(tinted(R.drawable.ic_place, 0xFF0F4271))
                 .setView(box)
                 .setPositiveButton("Save", (d, w) -> {
-                    String v = in.getText() == null ? "" : in.getText().toString().trim();
-                    prefs.edit().putString("priceNode", v.isEmpty() ? DEFAULT_NODE : v).apply();
+                    String v = in.getText() == null ? "" : in.getText().toString().trim().toUpperCase(Locale.ROOT);
+                    if (v.isEmpty()) v = DEFAULT_NODE;
+                    if (!java.util.Arrays.asList(BUILT_IN_NODES).contains(v)) {
+                        List<String> custom = new ArrayList<>();
+                        for (String n : prefs.getString("customNodes", "").split(",")) if (!n.trim().isEmpty()) custom.add(n.trim());
+                        if (!custom.contains(v)) custom.add(v);
+                        prefs.edit().putString("customNodes", android.text.TextUtils.join(",", custom)).apply();
+                    }
+                    prefs.edit().putString("priceNode", v).apply();
                     toast("Price node: " + priceNode());
+                    if (after != null) after.run();
+                })
+                .setNeutralButton("Default", (d, w) -> {
+                    prefs.edit().putString("priceNode", DEFAULT_NODE).apply();
+                    toast("Price node: " + DEFAULT_NODE);
                     if (after != null) after.run();
                 })
                 .setNegativeButton("Cancel", null)
                 .create();
-        dlg.setOnShowListener(d -> {
-            in.requestFocus();
-            if (dlg.getWindow() != null) dlg.getWindow().setSoftInputMode(android.view.WindowManager.LayoutParams.SOFT_INPUT_STATE_VISIBLE);
-        });
+        dlg.setOnShowListener(d -> in.postDelayed(in::showDropDown, 250));
         dlg.show();
     }
 
@@ -1550,6 +1604,17 @@ public class MainActivity extends AppCompatActivity {
     // ------------------------------------------------------------------ site navigation
 
     private static final String DEFAULT_NODE = "14SRL_T1L1";
+    private static final String[] BUILT_IN_NODES = {"14SRL_T1L1", "14TACSUR_L02"};
+
+    /** Built-in nodes first (default on top), then any the user typed before. */
+    private List<String> nodeList() {
+        List<String> out = new ArrayList<>(java.util.Arrays.asList(BUILT_IN_NODES));
+        for (String n : prefs.getString("customNodes", "").split(",")) {
+            n = n.trim();
+            if (!n.isEmpty() && !out.contains(n)) out.add(n);
+        }
+        return out;
+    }
     private String pendingFilter = null;
 
     private String priceNode() {
