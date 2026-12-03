@@ -46,7 +46,7 @@ import java.util.Locale;
  * <li>Website: {@link SiteWeb} (the MPI site, its windows, certificates).</li>
  * <li>Navigation: {@link LmpFetcher} walks the site's menus and filters to read DIPC LMPs.</li>
  * <li>Data: {@link LmpParser}, {@link LmpSettings}, {@link PriceAlerts}.</li>
- * <li>Screens: {@link LmpScreen}, {@link CardsPanel}, {@link NodePicker}; alarms in {@link MonitorService}.</li>
+ * <li>Screens: {@link LmpScreen}, {@link CardsPanel}, {@link NodePicker}; alarms in {@link AlarmPlayer}.</li>
  * </ul>
  */
 public class MainActivity extends AppCompatActivity implements SignInFlow.Host {
@@ -182,7 +182,6 @@ public class MainActivity extends AppCompatActivity implements SignInFlow.Host {
 
     @Override
     protected void onDestroy() {
-        MonitorService.stop(this);
         h.removeCallbacksAndMessages(null);
         if (signIn != null) signIn.stop();
         if (site != null) site.destroy();
@@ -238,7 +237,6 @@ public class MainActivity extends AppCompatActivity implements SignInFlow.Host {
 
     @Override
     public void onSignedIn(boolean first) {
-        syncMonitor();
         if (first && prefs.getBoolean("autoLmp", true)) {
             ev("auto-opening DIPC LMPs");
             show(homeScreen());
@@ -251,7 +249,6 @@ public class MainActivity extends AppCompatActivity implements SignInFlow.Host {
 
     @Override
     public void onSignedOut() {
-        MonitorService.stop(this);
     }
 
     @Override
@@ -355,15 +352,6 @@ public class MainActivity extends AppCompatActivity implements SignInFlow.Host {
         return true;
     }
 
-    /** Runs the background monitor only while signed in with an alert switched on. */
-    private void syncMonitor() {
-        if (signIn.ready() && PriceAlerts.anyOn(this)) {
-            MonitorService.start(this, PriceAlerts.summary(this, priceNode()));
-        } else {
-            MonitorService.stop(this);
-        }
-    }
-
     private void setKeepOn(boolean on) {
         prefs.edit().putBoolean("keepOn", on).apply();
         applyKeepOn();
@@ -416,7 +404,7 @@ public class MainActivity extends AppCompatActivity implements SignInFlow.Host {
                 openLmp();
                 return true;
             case 16:
-                PriceAlerts.showSettings(this, this::syncMonitor);
+                PriceAlerts.showSettings(this, null);
                 return true;
             case 15:
                 setKeepOn(!prefs.getBoolean("keepOn", false));
@@ -539,12 +527,6 @@ public class MainActivity extends AppCompatActivity implements SignInFlow.Host {
         lmpUpdatedAt = System.currentTimeMillis();
         lmpInfo();
         PriceAlerts.check(this, node, lmpRows);
-        if (MonitorService.instance != null && PriceAlerts.anyOn(this)) {
-            LmpScreen.Interval last = lmpRows.get(0);
-            MonitorService.instance.updateStatus(PriceAlerts.summary(this, node)
-                    + "  \u2022  " + last.time.substring(Math.max(0, last.time.lastIndexOf(' ') + 1))
-                    + " Final \u20B1" + PriceAlerts.fmt(last.fin));
-        }
     }
 
     private void lmpInfo() {

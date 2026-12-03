@@ -131,15 +131,15 @@ public class AlarmActivity extends Activity {
     }
 
     private void fill(Intent i) {
-        String t = i.getStringExtra(MonitorService.EXTRA_TITLE);
-        String x = i.getStringExtra(MonitorService.EXTRA_TEXT);
+        String t = i.getStringExtra(AlarmPlayer.EXTRA_TITLE);
+        String x = i.getStringExtra(AlarmPlayer.EXTRA_TEXT);
         tvTitle.setText(t == null ? "Price alert" : t);
         tvText.setText(x == null ? "" : x);
         tvClock.setText(new java.text.SimpleDateFormat("h:mm", java.util.Locale.US).format(new java.util.Date()));
     }
 
     private void dismiss() {
-        MonitorService.stopAlarm(this);
+        AlarmPlayer.stop(this);
         finish();
     }
 

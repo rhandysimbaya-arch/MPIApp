@@ -71,7 +71,7 @@ public class LmpScreen extends FrameLayout {
     private final Actions actions;
 
     private final View statusWrap;
-    private final ProgressBar statusSpin;
+    private final View statusSpin;
     private final TextView statusText, statusAction, statusDetails;
 
     private final TextView tvNode, tvLatestTime, tvLatest, tvRtd, tvChange, tvInfo;
@@ -218,11 +218,11 @@ public class LmpScreen extends FrameLayout {
         statusBox.setOrientation(LinearLayout.VERTICAL);
         statusBox.setGravity(Gravity.CENTER);
         statusBox.setPadding(dp(24), dp(40), dp(24), dp(24));
-        statusSpin = new ProgressBar(c);
-        statusBox.addView(statusSpin);
-        statusText = text(c, "", 15, TEXT, false);
+        statusSpin = new IemopLoader(c);
+        statusBox.addView(statusSpin, new LinearLayout.LayoutParams(dp(128), dp(128)));
+        statusText = text(c, "", 15, NAVY, true);
         statusText.setGravity(Gravity.CENTER);
-        statusText.setPadding(0, dp(14), 0, 0);
+        statusText.setPadding(0, dp(20), 0, 0);
         statusBox.addView(statusText);
         statusAction = text(c, "", 14, Color.WHITE, true);
         statusAction.setPadding(dp(22), dp(10), dp(22), dp(10));

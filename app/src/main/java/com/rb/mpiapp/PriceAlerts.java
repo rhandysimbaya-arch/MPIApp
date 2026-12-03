@@ -9,7 +9,6 @@ import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
 import android.net.Uri;
 import android.os.Build;
-import android.os.PowerManager;
 import android.provider.Settings;
 import android.text.InputType;
 import android.view.View;
@@ -53,6 +52,10 @@ public final class PriceAlerts {
 
     static boolean secOn(Context c) {
         return prefs(c).getBoolean("secOn", false);
+    }
+
+    static boolean vibrateOn(Context c) {
+        return prefs(c).getBoolean("vibrate", true);
     }
 
     static boolean anyOn(Context c) {
@@ -128,7 +131,7 @@ public final class PriceAlerts {
         sp.edit().putString("seen", android.text.TextUtils.join("\n", keep)).putString("seenNode", node).apply();
 
         if (!lines.isEmpty()) {
-            MonitorService.alarm(c, title, node + "\n" + android.text.TextUtils.join("\n", lines));
+            AlarmPlayer.ring(c, title, node + "\n" + android.text.TextUtils.join("\n", lines));
         }
     }
 
@@ -188,7 +191,15 @@ public final class PriceAlerts {
         slp.topMargin = dp(a, 12);
         box.addView(secSw, slp);
 
-        TextView note = label(a, "Checked once for every new interval while you're signed in, even when the app is minimised. "
+        SwitchMaterial vibSw = new SwitchMaterial(a);
+        vibSw.setText("Vibrate with the alarm");
+        vibSw.setTextColor(0xFF1B2330);
+        vibSw.setChecked(sp.getBoolean("vibrate", true));
+        LinearLayout.LayoutParams vlp = new LinearLayout.LayoutParams(-1, -2);
+        vlp.topMargin = dp(a, 4);
+        box.addView(vibSw, vlp);
+
+        TextView note = label(a, "Checked once for every new interval while you're signed in and the app is open. "
                 + "The alarm rings until you dismiss it.", gray);
         note.setTextSize(12);
         box.addView(note);
@@ -227,6 +238,7 @@ public final class PriceAlerts {
                 String col = picked == null ? "Final LMP" : String.valueOf(picked.getTag());
                 sp.edit().putBoolean("priceOn", priceSw.isChecked())
                         .putBoolean("secOn", secSw.isChecked())
+                        .putBoolean("vibrate", vibSw.isChecked())
                         .putString("column", col)
                         .putString("cap", capText)
                         .putString("seen", "") // start fresh: next check looks at the newest interval
@@ -238,7 +250,8 @@ public final class PriceAlerts {
             });
             dlg.getButton(androidx.appcompat.app.AlertDialog.BUTTON_NEUTRAL).setOnClickListener(v -> {
                 askPermissions(a);
-                MonitorService.alarm(a, "Test alarm", "This is how a price alert looks and sounds.\nTap Dismiss to stop it.");
+                sp.edit().putBoolean("vibrate", vibSw.isChecked()).apply();
+                AlarmPlayer.ring(a, "Test alarm", "This is how a price alert looks and sounds.\nTap Dismiss to stop it.");
             });
         });
         dlg.show();
@@ -263,15 +276,6 @@ public final class PriceAlerts {
                         }
                     })
                     .setNegativeButton("Later", null).show();
-            return;
-        }
-        PowerManager pm = (PowerManager) a.getSystemService(Context.POWER_SERVICE);
-        if (pm != null && !pm.isIgnoringBatteryOptimizations(a.getPackageName())) {
-            try {
-                a.startActivity(new Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS,
-                        Uri.parse("package:" + a.getPackageName())));
-            } catch (Exception ignored) {
-            }
         }
     }
 
