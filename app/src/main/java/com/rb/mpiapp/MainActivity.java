@@ -112,6 +112,7 @@ public class MainActivity extends AppCompatActivity {
     private String loadError = "";
     private boolean sslAllowed = false;
     private boolean sslDialogOpen = false;
+    private boolean certPicking = false;
     private boolean sslChecking = false;
     private final java.util.ArrayList<String> events = new java.util.ArrayList<>();
 
@@ -169,6 +170,7 @@ public class MainActivity extends AppCompatActivity {
         toolbar = findViewById(R.id.toolbar);
         web = findViewById(R.id.web);
         webHost = findViewById(R.id.webHost);
+        applyKeepOn();
         lmpScreen = new LmpScreen(this, new LmpScreen.Actions() {
             public void refresh() { openLmp(); }
             public void older() { loadOlder(); }
@@ -193,14 +195,7 @@ public class MainActivity extends AppCompatActivity {
         tvReadyHint = findViewById(R.id.tvReadyHint);
         tvReadyHint.setOnClickListener(v -> {
             if (!stuckReload || siteReady) return;
-            ev("user asked to reload the sign-in page");
-            stuckReload = false;
-            readyAnim = 0;
-            phaseStart = System.currentTimeMillis();
-            closeAllPopups();
-            web.stopLoading();
-            web.loadUrl(BASE);
-            setReadiness(false, 0, "Loading the sign-in page...", "Reloading...");
+            reloadSignIn("user tapped reload", false);
         });
         cardInfo = findViewById(R.id.cardInfo);
         cardList = findViewById(R.id.cardList);
@@ -560,7 +555,10 @@ public class MainActivity extends AppCompatActivity {
                     useCert(req, saved);
                     return;
                 }
+                certPicking = true;
                 KeyChain.choosePrivateKeyAlias(MainActivity.this, alias -> {
+                    certPicking = false;
+                    phaseStart = System.currentTimeMillis();
                     ev("certificate chosen: " + (alias == null ? "none" : "yes"));
                     if (alias == null) {
                         loadError = "No digital certificate is installed or selected on this phone."
@@ -725,6 +723,8 @@ public class MainActivity extends AppCompatActivity {
             pm.getMenu().add(0, 1, 0, "Use website login instead").setIcon(tinted(R.drawable.ic_web, navy));
             pm.getMenu().add(0, 2, 1, "Test connection").setIcon(tinted(R.drawable.ic_wifi, navy));
             pm.getMenu().add(0, 3, 2, "Install my digital certificate").setIcon(tinted(R.drawable.ic_key, navy));
+            pm.getMenu().add(0, 4, 3, "Keep screen on").setIcon(tinted(R.drawable.ic_screen_on, navy))
+                    .setCheckable(true).setChecked(prefs.getBoolean("keepOn", false));
             showMenuIcons(pm.getMenu());
             try {
                 pm.getClass().getMethod("setForceShowIcon", boolean.class).invoke(pm, true);
@@ -732,6 +732,10 @@ public class MainActivity extends AppCompatActivity {
             }
             pm.setOnMenuItemClickListener(it -> {
                 int id = it.getItemId();
+                if (id == 4) {
+                    setKeepOn(!prefs.getBoolean("keepOn", false));
+                    return true;
+                }
                 findViewById(id == 1 ? R.id.tvWebLogin : id == 2 ? R.id.tvTest : R.id.tvCert).performClick();
                 return true;
             });
@@ -886,6 +890,30 @@ public class MainActivity extends AppCompatActivity {
         inPass.setAlpha(ready ? 1f : 0.6f);
     }
 
+    private int autoReloads = 0;
+
+    /** Restarts the sign-in page. deep = also clear the site's cookies, storage and cache. */
+    private void reloadSignIn(String why, boolean deep) {
+        ev("reloading sign-in page: " + why + (deep ? " (clearing old session data)" : ""));
+        stuckReload = false;
+        readyAnim = 0;
+        phaseStart = System.currentTimeMillis();
+        closeAllPopups();
+        web.stopLoading();
+        setReadiness(false, 0, "Loading the sign-in page...",
+                deep ? "Clearing old session data and starting fresh..." : "The site was stuck. Reloading it for you...");
+        if (deep) {
+            CookieManager.getInstance().removeAllCookies(ok -> {
+                WebStorage.getInstance().deleteAllData();
+                web.clearCache(true);
+                web.loadUrl("about:blank");
+                h.postDelayed(() -> web.loadUrl(BASE), 400);
+            });
+        } else {
+            web.loadUrl(BASE);
+        }
+    }
+
     /** Works out how far along the site is and updates the bar. */
     private void updateReadiness(JSONObject o) {
         boolean login = o != null && o.optBoolean("login");
@@ -911,6 +939,13 @@ public class MainActivity extends AppCompatActivity {
                             : "Almost there. Sign-in unlocks in a moment.");
         }
         stuckReload = !login && !inst && secs > 25;
+        if (login) autoReloads = 0;
+        // Self-repair: reload twice, then start completely fresh once. After that, leave it to the user.
+        // never while the security warning is open or the certificate picker is showing
+        if (!login && secs > 35 && phase == Phase.NEED_LOGIN && autoReloads < 3 && !sslDialogOpen && !sslChecking && !certPicking && hasWindowFocus()) {
+            autoReloads++;
+            reloadSignIn("not ready after " + secs + "s (auto " + autoReloads + "/3)", autoReloads == 3);
+        }
     }
 
     private final Runnable pollTask = this::pollState;
@@ -949,7 +984,8 @@ public class MainActivity extends AppCompatActivity {
                     showLoginForm(err);
                 } else if (elapsed > 45000) {
                     inPass.setText("");
-                    showLoginForm("Sign-in did not complete. Check your username and password.");
+                    showLoginForm("Sign-in did not complete. Please sign in again.");
+                    reloadSignIn("sign-in took too long", false);
                 } else {
                     showSigningIn();
                 }
@@ -1037,12 +1073,28 @@ public class MainActivity extends AppCompatActivity {
         auto.setCheckable(true);
         auto.setChecked(prefs.getBoolean("autoLmp", true));
         auto.setShowAsAction(MenuItem.SHOW_AS_ACTION_NEVER);
+        MenuItem keep = m.add(0, 15, 6, "Keep screen on");
+        keep.setIcon(tinted(R.drawable.ic_screen_on, navy));
+        keep.setCheckable(true);
+        keep.setChecked(prefs.getBoolean("keepOn", false));
+        keep.setShowAsAction(MenuItem.SHOW_AS_ACTION_NEVER);
         m.add(0, 2, 7, "Website view").setIcon(tinted(R.drawable.ic_web, navy)).setShowAsAction(MenuItem.SHOW_AS_ACTION_NEVER);
         m.add(0, 4, 8, "Website home (Status)").setIcon(tinted(R.drawable.ic_home, navy)).setShowAsAction(MenuItem.SHOW_AS_ACTION_NEVER);
         m.add(0, 11, 9, "Show site menu items").setIcon(tinted(R.drawable.ic_list, navy)).setShowAsAction(MenuItem.SHOW_AS_ACTION_NEVER);
         m.add(0, 6, 10, "Choose certificate again").setIcon(tinted(R.drawable.ic_key, navy)).setShowAsAction(MenuItem.SHOW_AS_ACTION_NEVER);
         showMenuIcons(m);
         return true;
+    }
+
+    private void setKeepOn(boolean on) {
+        prefs.edit().putBoolean("keepOn", on).apply();
+        applyKeepOn();
+        toast(on ? "Screen will stay on while the app is open" : "Screen can turn off normally");
+    }
+
+    private void applyKeepOn() {
+        if (prefs.getBoolean("keepOn", false)) getWindow().addFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+        else getWindow().clearFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
     }
 
     /** Overflow and popup menus hide icons by default; turn them on. */
@@ -1094,6 +1146,10 @@ public class MainActivity extends AppCompatActivity {
                 return true;
             case 10:
                 openLmp();
+                return true;
+            case 15:
+                setKeepOn(!prefs.getBoolean("keepOn", false));
+                item.setChecked(prefs.getBoolean("keepOn", false));
                 return true;
             case 14:
                 boolean toWeb = !webMode();
