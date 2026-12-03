@@ -12,6 +12,42 @@
         <item name="android:popupMenuStyle">@style/MpiPopupMenu</item>
         <item name="textAppearanceLargePopupMenu">@style/MpiPopupText</item>
         <item name="textAppearanceSmallPopupMenu">@style/MpiPopupText</item>
+        <item name="materialAlertDialogTheme">@style/ThemeOverlay.Mpi.Dialog</item>
+    </style>
+
+    <!-- Dialogs: rounded white card, navy title and buttons -->
+    <style name="ThemeOverlay.Mpi.Dialog" parent="ThemeOverlay.MaterialComponents.MaterialAlertDialog">
+        <item name="colorPrimary">@color/primary</item>
+        <item name="colorSecondary">@color/primary</item>
+        <item name="colorSurface">@android:color/white</item>
+        <item name="shapeAppearanceMediumComponent">@style/MpiDialogShape</item>
+        <item name="materialAlertDialogTitleTextStyle">@style/MpiDialogTitle</item>
+        <item name="buttonBarPositiveButtonStyle">@style/MpiDialogButton.Filled</item>
+        <item name="buttonBarNegativeButtonStyle">@style/MpiDialogButton</item>
+    </style>
+
+    <style name="MpiDialogShape" parent="">
+        <item name="cornerFamily">rounded</item>
+        <item name="cornerSize">20dp</item>
+    </style>
+
+    <style name="MpiDialogTitle" parent="MaterialAlertDialog.MaterialComponents.Title.Text">
+        <item name="android:textColor">@color/primary</item>
+        <item name="android:textStyle">bold</item>
+    </style>
+
+    <style name="MpiDialogButton" parent="Widget.MaterialComponents.Button.TextButton.Dialog">
+        <item name="android:textColor">@color/primary</item>
+        <item name="android:textAllCaps">false</item>
+        <item name="android:textStyle">bold</item>
+    </style>
+
+    <style name="MpiDialogButton.Filled" parent="Widget.MaterialComponents.Button.UnelevatedButton">
+        <item name="android:textColor">@android:color/white</item>
+        <item name="backgroundTint">@color/primary</item>
+        <item name="android:textAllCaps">false</item>
+        <item name="cornerRadius">18dp</item>
+        <item name="android:layout_marginStart">8dp</item>
     </style>
 
     <!-- Menus (gear and three dots): white rounded card, navy text, like the rest of the app -->

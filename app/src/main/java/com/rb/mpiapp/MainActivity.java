@@ -673,7 +673,7 @@ public class MainActivity extends AppCompatActivity {
         }
         sslDialogOpen = true;
         ev("showing security warning");
-        new AlertDialog.Builder(this)
+        new com.google.android.material.dialog.MaterialAlertDialogBuilder(this)
                 .setTitle("Security warning")
                 .setMessage(host + " can't be verified: " + why
                         + ".\n\nOnly continue if you are on a trusted network and this is your organization's site.")
@@ -776,6 +776,19 @@ public class MainActivity extends AppCompatActivity {
         loginForm.setVisibility(View.GONE);
     }
 
+    private int signPct = 0;
+
+    /** Login stays on screen, locked, with a bar that only moves forward while the site signs in. */
+    private void showSigningIn() {
+        int prog = cur().getProgress();
+        long secs = (System.currentTimeMillis() - phaseStart) / 1000;
+        signPct = Math.min(95, Math.max(signPct + 2, Math.max(signPct, prog * 95 / 100)));
+        setReadiness(false, signPct, "Signing in...",
+                secs > 20 ? "Still signing in. The MPI site is slow to respond."
+                        : "Verifying your username and password with MPI. The page may reload \u2014 that's normal.");
+        tvReadyPct.setText(signPct + "%");
+    }
+
     private void doLogin() {
         if (!siteReady) {
             toast("Please wait \u2014 the site isn't ready for sign-in yet");
@@ -789,8 +802,9 @@ public class MainActivity extends AppCompatActivity {
         }
         hideKeyboard();
         prefs.edit().putString("user", u).apply();
-        showChecking("Signing in...");
         phase = Phase.LOGGING_IN;
+        signPct = 5;
+        showSigningIn();
         phaseStart = System.currentTimeMillis();
         cur().evaluateJavascript(mpiJs, null);
         js("__mpi.login(" + JSONObject.quote(u) + "," + JSONObject.quote(p) + ")", o -> {
@@ -832,7 +846,7 @@ public class MainActivity extends AppCompatActivity {
                     } catch (Exception e) {
                         pg = String.valueOf(raw);
                     }
-                    new AlertDialog.Builder(MainActivity.this)
+                    new com.google.android.material.dialog.MaterialAlertDialogBuilder(MainActivity.this)
                             .setTitle("Connection test")
                             .setMessage(msg + "\n\nPage content:\n" + pg)
                             .setPositiveButton("OK", null)
@@ -925,14 +939,19 @@ public class MainActivity extends AppCompatActivity {
                     updateReadiness(o);
                 }
             } else if (phase == Phase.LOGGING_IN) {
+                // The site posts the form by reloading the sign-in page, so a reload is expected.
+                // Only call it a failure when the sign-in form is back, fully loaded, with an error.
+                boolean settled = login && cur().getProgress() >= 100;
                 if (app) {
                     enterReady();
-                } else if (!err.isEmpty() && elapsed > 2500) {
+                } else if (settled && !err.isEmpty() && elapsed > 4000) {
                     inPass.setText("");
                     showLoginForm(err);
-                } else if (elapsed > 15000) {
+                } else if (elapsed > 45000) {
                     inPass.setText("");
                     showLoginForm("Sign-in did not complete. Check your username and password.");
+                } else {
+                    showSigningIn();
                 }
             } else if (phase == Phase.WEB_LOGIN || phase == Phase.NEED_LOGIN) {
                 if (phase == Phase.NEED_LOGIN) updateReadiness(o);
@@ -1101,13 +1120,13 @@ public class MainActivity extends AppCompatActivity {
                     JSONArray a = o == null ? null : o.optJSONArray("items");
                     StringBuilder b = new StringBuilder();
                     for (int i = 0; a != null && i < a.length(); i++) b.append("• ").append(a.optString(i)).append('\n');
-                    new AlertDialog.Builder(this).setTitle("Site menu items")
+                    new com.google.android.material.dialog.MaterialAlertDialogBuilder(this).setTitle("Site menu items")
                             .setMessage(b.length() == 0 ? "No menu items visible." : b.toString())
                             .setPositiveButton("OK", null).show();
                 });
                 return true;
             case 5:
-                new AlertDialog.Builder(this).setTitle("Logout")
+                new com.google.android.material.dialog.MaterialAlertDialogBuilder(this).setTitle("Logout")
                         .setMessage("Sign out of MPI UIP?")
                         .setPositiveButton("Logout", (d, w) -> signOut())
                         .setNegativeButton("Cancel", null).show();
@@ -1271,17 +1290,47 @@ public class MainActivity extends AppCompatActivity {
     }
 
     private void askNode(Runnable after) {
-        final EditText in = new EditText(this);
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.setPadding(dp(24), dp(4), dp(24), 0);
+        TextView sub = new TextView(this);
+        sub.setText("Enter the price node to show in DIPC LMPs, for example 14SRL_T1L1.");
+        sub.setTextColor(0xFF6B7685);
+        sub.setTextSize(14);
+        box.addView(sub);
+        com.google.android.material.textfield.TextInputLayout til = new com.google.android.material.textfield.TextInputLayout(
+                this, null, com.google.android.material.R.attr.textInputOutlinedStyle);
+        til.setHint("Price node");
+        til.setBoxStrokeColor(0xFF0F4271);
+        til.setHintTextColor(android.content.res.ColorStateList.valueOf(0xFF0F4271));
+        til.setEndIconMode(com.google.android.material.textfield.TextInputLayout.END_ICON_CLEAR_TEXT);
+        final com.google.android.material.textfield.TextInputEditText in = new com.google.android.material.textfield.TextInputEditText(til.getContext());
         in.setText(priceNode());
         in.setSingleLine(true);
-        new AlertDialog.Builder(this).setTitle("Price node for LMPs").setView(in)
+        in.setInputType(android.text.InputType.TYPE_CLASS_TEXT | android.text.InputType.TYPE_TEXT_FLAG_CAP_CHARACTERS);
+        in.setFilters(new android.text.InputFilter[]{new android.text.InputFilter.AllCaps()});
+        in.setSelectAllOnFocus(true);
+        til.addView(in);
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1, -2);
+        lp.topMargin = dp(14);
+        box.addView(til, lp);
+        androidx.appcompat.app.AlertDialog dlg = new com.google.android.material.dialog.MaterialAlertDialogBuilder(this)
+                .setTitle("Price node")
+                .setIcon(tinted(R.drawable.ic_place, 0xFF0F4271))
+                .setView(box)
                 .setPositiveButton("Save", (d, w) -> {
-                    String v = in.getText().toString().trim();
+                    String v = in.getText() == null ? "" : in.getText().toString().trim();
                     prefs.edit().putString("priceNode", v.isEmpty() ? DEFAULT_NODE : v).apply();
                     toast("Price node: " + priceNode());
                     if (after != null) after.run();
                 })
-                .setNegativeButton("Cancel", null).show();
+                .setNegativeButton("Cancel", null)
+                .create();
+        dlg.setOnShowListener(d -> {
+            in.requestFocus();
+            if (dlg.getWindow() != null) dlg.getWindow().setSoftInputMode(android.view.WindowManager.LayoutParams.SOFT_INPUT_STATE_VISIBLE);
+        });
+        dlg.show();
     }
 
     /** Next page of the site's grid, merged into the list. */
