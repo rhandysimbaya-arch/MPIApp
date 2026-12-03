@@ -74,7 +74,7 @@ public class MainActivity extends AppCompatActivity {
     private static final String BASE = "https://mpiuip.iemop.ph/mpi/logon.do";
     private static final int BLUE = 0xFF0F4271;
 
-    private enum Screen { WEB, CARDS }
+    private enum Screen { WEB, CARDS, LMP }
 
     private enum Phase { CHECK, NEED_LOGIN, LOGGING_IN, WEB_LOGIN, READY }
 
@@ -85,6 +85,8 @@ public class MainActivity extends AppCompatActivity {
     private Toolbar toolbar;
     private WebView web;
     private FrameLayout webHost;
+    private LmpScreen lmpScreen;
+    private final List<LmpScreen.Interval> lmpRows = new ArrayList<>();
     private final ArrayList<WebView> popups = new ArrayList<>();
     private long lastPopupAt = 0;
     private int popupBurst = 0;
@@ -167,6 +169,14 @@ public class MainActivity extends AppCompatActivity {
         toolbar = findViewById(R.id.toolbar);
         web = findViewById(R.id.web);
         webHost = findViewById(R.id.webHost);
+        lmpScreen = new LmpScreen(this, new LmpScreen.Actions() {
+            public void refresh() { openLmp(); }
+            public void older() { loadOlder(); }
+            public void changeNode() { askNode(MainActivity.this::openLmp); }
+            public void website() { show(Screen.WEB); }
+        });
+        lmpScreen.setVisibility(View.GONE);
+        webHost.addView(lmpScreen, new FrameLayout.LayoutParams(-1, -1));
         progress = findViewById(R.id.progress);
         cardsPanel = findViewById(R.id.cardsPanel);
         loginForm = findViewById(R.id.loginForm);
@@ -215,8 +225,10 @@ public class MainActivity extends AppCompatActivity {
             public void handleOnBackPressed() {
                 if (loginOverlay.getVisibility() == View.VISIBLE) {
                     finish();
-                } else if (screen == Screen.CARDS) {
-                    show(Screen.WEB);
+                } else if (screen == Screen.LMP) {
+                    moveTaskToBack(true);
+                } else if (screen == Screen.CARDS || (phase == Phase.READY && prefs.getBoolean("autoLmp", true))) {
+                    show(screen == Screen.CARDS ? Screen.WEB : Screen.LMP);
                 } else if (cur().canGoBack()) {
                     cur().goBack();
                 } else {
@@ -593,6 +605,7 @@ public class MainActivity extends AppCompatActivity {
                 WebView pop = new WebView(MainActivity.this);
                 configure(pop);
                 webHost.addView(pop, new FrameLayout.LayoutParams(-1, -1));
+                if (screen == Screen.LMP) lmpScreen.bringToFront();
                 popups.add(pop);
                 WebView.WebViewTransport t = (WebView.WebViewTransport) resultMsg.obj;
                 t.setWebView(pop);
@@ -609,7 +622,7 @@ public class MainActivity extends AppCompatActivity {
 
             @Override
             public void onReceivedTitle(WebView v, String t) {
-                if (v != cur()) return;
+                if (v != cur() || screen == Screen.LMP) return;
                 pageTitle = t == null ? "" : t;
                 if (screen == Screen.WEB && getSupportActionBar() != null) {
                     getSupportActionBar().setTitle(pageTitle.isEmpty() ? "MPI UIP" : pageTitle);
@@ -929,15 +942,14 @@ public class MainActivity extends AppCompatActivity {
         phase = Phase.READY;
         if (!wasReady && prefs.getBoolean("autoLmp", true)) {
             ev("auto-opening DIPC LMPs");
+            show(Screen.LMP);
+            lmpScreen.showLoading("Signed in. Opening DIPC LMPs...");
             // give the site's main page a moment to build its menus
-            h.postDelayed(() -> {
-                if (phase == Phase.READY)
-                    goPath(new String[]{"Market Result", "DIPC Output Displays", "DIPC LMPs"}, true);
-            }, 2500);
+            h.postDelayed(() -> { if (phase == Phase.READY) openLmp(); }, 2000);
         }
         inPass.setText("");
         loginOverlay.setVisibility(View.GONE);
-        show(Screen.WEB);
+        if (screen != Screen.LMP) show(Screen.WEB);
     }
 
     private void signOut() {
@@ -969,30 +981,24 @@ public class MainActivity extends AppCompatActivity {
         cards.setIcon(tinted(R.drawable.ic_view_agenda, Color.WHITE));
         cards.setShowAsAction(MenuItem.SHOW_AS_ACTION_ALWAYS);
 
-        MenuItem webi = m.add(0, 2, 1, "Website view");
-        webi.setIcon(tinted(R.drawable.ic_web, Color.WHITE));
-        webi.setShowAsAction(MenuItem.SHOW_AS_ACTION_ALWAYS);
-
         MenuItem ref = m.add(0, 3, 2, "Refresh");
         ref.setIcon(tinted(R.drawable.ic_refresh, Color.WHITE));
         ref.setShowAsAction(MenuItem.SHOW_AS_ACTION_ALWAYS);
 
-        MenuItem out = m.add(0, 5, 9, "Logout");
+        MenuItem out = m.add(0, 5, 3, "Logout");
         out.setIcon(tinted(R.drawable.ic_logout, Color.WHITE));
         out.setShowAsAction(MenuItem.SHOW_AS_ACTION_ALWAYS);
-        m.add(0, 12, 2, "Change price node").setShowAsAction(MenuItem.SHOW_AS_ACTION_NEVER);
-        MenuItem auto = m.add(0, 13, 2, "Open LMPs after sign-in");
+
+        m.add(0, 10, 4, "DIPC LMPs").setShowAsAction(MenuItem.SHOW_AS_ACTION_NEVER);
+        m.add(0, 12, 5, "Change price node").setShowAsAction(MenuItem.SHOW_AS_ACTION_NEVER);
+        MenuItem auto = m.add(0, 13, 6, "Open LMPs after sign-in");
         auto.setCheckable(true);
         auto.setChecked(prefs.getBoolean("autoLmp", true));
         auto.setShowAsAction(MenuItem.SHOW_AS_ACTION_NEVER);
-        MenuItem lmp = m.add(0, 9, 0, "LMPs");
-        lmp.setShowAsAction(MenuItem.SHOW_AS_ACTION_ALWAYS | MenuItem.SHOW_AS_ACTION_WITH_TEXT);
-        m.add(0, 7, 1, "Market Result").setShowAsAction(MenuItem.SHOW_AS_ACTION_NEVER);
-        m.add(0, 8, 2, "DIPC Output Displays").setShowAsAction(MenuItem.SHOW_AS_ACTION_NEVER);
-        m.add(0, 10, 2, "DIPC LMPs").setShowAsAction(MenuItem.SHOW_AS_ACTION_NEVER);
-        m.add(0, 11, 2, "Show site menu items").setShowAsAction(MenuItem.SHOW_AS_ACTION_NEVER);
-        m.add(0, 4, 3, "Home (Status)").setShowAsAction(MenuItem.SHOW_AS_ACTION_NEVER);
-        m.add(0, 6, 5, "Choose certificate again").setShowAsAction(MenuItem.SHOW_AS_ACTION_NEVER);
+        m.add(0, 2, 7, "Website view").setShowAsAction(MenuItem.SHOW_AS_ACTION_NEVER);
+        m.add(0, 4, 8, "Website home (Status)").setShowAsAction(MenuItem.SHOW_AS_ACTION_NEVER);
+        m.add(0, 11, 9, "Show site menu items").setShowAsAction(MenuItem.SHOW_AS_ACTION_NEVER);
+        m.add(0, 6, 10, "Choose certificate again").setShowAsAction(MenuItem.SHOW_AS_ACTION_NEVER);
         return true;
     }
 
@@ -1000,10 +1006,8 @@ public class MainActivity extends AppCompatActivity {
     public boolean onPrepareOptionsMenu(Menu m) {
         MenuItem cards = m.findItem(1);
         MenuItem webi = m.findItem(2);
-        MenuItem ref = m.findItem(3);
         if (cards != null) cards.setVisible(screen == Screen.WEB);
-        if (webi != null) webi.setVisible(screen == Screen.CARDS);
-        if (ref != null) ref.setVisible(screen == Screen.WEB);
+        if (webi != null) webi.setVisible(screen != Screen.WEB);
         return super.onPrepareOptionsMenu(m);
     }
 
@@ -1017,7 +1021,8 @@ public class MainActivity extends AppCompatActivity {
                 show(Screen.WEB);
                 return true;
             case 3:
-                if (lastPath != null) goPath(lastPath, false);
+                if (screen == Screen.LMP) openLmp();
+                else if (lastPath != null) goPath(lastPath, false);
                 else if (popups.isEmpty()) cur().reload();
                 else toast("Open a page from the menu first");
                 return true;
@@ -1032,9 +1037,8 @@ public class MainActivity extends AppCompatActivity {
             case 8:
                 goPath(new String[]{"Market Result", "DIPC Output Displays"}, false);
                 return true;
-            case 9:
             case 10:
-                goPath(new String[]{"Market Result", "DIPC Output Displays", "DIPC LMPs"}, true);
+                openLmp();
                 return true;
             case 13:
                 boolean on = !prefs.getBoolean("autoLmp", true);
@@ -1043,16 +1047,7 @@ public class MainActivity extends AppCompatActivity {
                 toast(on ? "LMPs will open automatically after sign-in" : "Auto-open turned off");
                 return true;
             case 12:
-                final EditText in = new EditText(this);
-                in.setText(priceNode());
-                in.setSingleLine(true);
-                new AlertDialog.Builder(this).setTitle("Price node for LMPs").setView(in)
-                        .setPositiveButton("Save", (d, w) -> {
-                            String v = in.getText().toString().trim();
-                            prefs.edit().putString("priceNode", v.isEmpty() ? DEFAULT_NODE : v).apply();
-                            toast("Price node: " + priceNode());
-                        })
-                        .setNegativeButton("Cancel", null).show();
+                askNode(() -> { if (phase == Phase.READY) openLmp(); });
                 return true;
             case 11:
                 js("__mpi.menus()", o -> {
@@ -1080,6 +1075,151 @@ public class MainActivity extends AppCompatActivity {
         }
     }
 
+    // ------------------------------------------------------------------ native LMP screen
+
+    private static final String[] LMP_PATH = {"Market Result", "DIPC Output Displays", "DIPC LMPs"};
+
+    private void openLmp() {
+        show(Screen.LMP);
+        lmpScreen.showLoading("Opening DIPC LMPs...");
+        goPath(LMP_PATH, true);
+    }
+
+    private void askNode(Runnable after) {
+        final EditText in = new EditText(this);
+        in.setText(priceNode());
+        in.setSingleLine(true);
+        new AlertDialog.Builder(this).setTitle("Price node for LMPs").setView(in)
+                .setPositiveButton("Save", (d, w) -> {
+                    String v = in.getText().toString().trim();
+                    prefs.edit().putString("priceNode", v.isEmpty() ? DEFAULT_NODE : v).apply();
+                    toast("Price node: " + priceNode());
+                    if (after != null) after.run();
+                })
+                .setNegativeButton("Cancel", null).show();
+    }
+
+    /** Next page of the site's grid, merged into the list. */
+    private void loadOlder() {
+        lmpScreen.setOlderBusy(true);
+        final int before = lmpRows.size();
+        final String firstOld = before == 0 ? "" : lmpRows.get(before - 1).time;
+        js("__mpi.page(1)", o -> {
+            if (o == null || !"ok".equals(o.optString("r"))) {
+                lmpScreen.setOlderBusy(false);
+                toast("No older page found");
+                return;
+            }
+            pollOlder(0, firstOld);
+        });
+    }
+
+    private void pollOlder(int tries, String firstOld) {
+        h.postDelayed(() -> js("__mpi.grid()", o -> {
+            List<LmpScreen.Interval> more = parseLmp(o, priceNode());
+            java.util.HashSet<String> seen = new java.util.HashSet<>();
+            for (LmpScreen.Interval it : lmpRows) seen.add(it.time);
+            int added = 0;
+            for (LmpScreen.Interval it : more) if (seen.add(it.time)) {
+                lmpRows.add(it);
+                added++;
+            }
+            if (added == 0 && tries < 8) {
+                pollOlder(tries + 1, firstOld);
+                return;
+            }
+            lmpScreen.setData(priceNode(), lmpRows, added > 0);
+            if (added == 0) toast("No older intervals");
+        }), 1000);
+    }
+
+    private static final java.util.regex.Pattern DT = java.util.regex.Pattern.compile("\\d{1,2}/\\d{1,2}/\\d{4}\\s+\\d{1,2}:\\d{2}");
+
+    private static double num(String v) {
+        if (v == null) return Double.NaN;
+        String t = v.replace(",", "").replace("\u20B1", "").trim();
+        if (t.startsWith("(") && t.endsWith(")")) t = "-" + t.substring(1, t.length() - 1);
+        try {
+            return Double.parseDouble(t);
+        } catch (Exception e) {
+            return Double.NaN;
+        }
+    }
+
+    /** Turns the site's grid rows into intervals for one node, newest first. */
+    private List<LmpScreen.Interval> parseLmp(JSONObject o, String node) {
+        List<LmpScreen.Interval> out = new ArrayList<>();
+        JSONArray rows = o == null ? null : o.optJSONArray("rows");
+        if (rows == null) return out;
+        JSONArray heads = o.optJSONArray("heads");
+        int hn = heads == null ? 0 : heads.length();
+        int width = 0;
+        for (int i = 0; i < rows.length(); i++) {
+            JSONArray r = rows.optJSONArray(i);
+            if (r != null) width = Math.max(width, r.length());
+        }
+        String[] hd = new String[width];
+        int off = Math.max(0, width - hn);
+        for (int j = 0; j < width; j++) hd[j] = (j - off >= 0 && j - off < hn) ? heads.optString(j - off, "").trim() : "";
+
+        int tI = -1, nI = -1, fI = -1, rI = -1;
+        for (int j = 0; j < width; j++) {
+            String h = hd[j].toLowerCase(Locale.ROOT);
+            if (tI < 0 && h.contains("interval")) tI = j;
+            else if (nI < 0 && h.contains("node")) nI = j;
+            else if (fI < 0 && h.contains("final")) fI = j;
+            else if (rI < 0 && h.contains("rtd")) rI = j;
+        }
+        // fall back to looking at the values themselves
+        JSONArray sample = null;
+        for (int i = 0; i < rows.length() && sample == null; i++) {
+            JSONArray r = rows.optJSONArray(i);
+            if (r != null && r.toString().toLowerCase(Locale.ROOT).contains(node.toLowerCase(Locale.ROOT))) sample = r;
+        }
+        if (sample == null && rows.length() > 0) sample = rows.optJSONArray(0);
+        if (sample != null) {
+            List<Integer> numeric = new ArrayList<>();
+            for (int j = 0; j < sample.length(); j++) {
+                String v = sample.optString(j, "");
+                if (tI < 0 && DT.matcher(v).find()) tI = j;
+                else if (nI < 0 && v.equalsIgnoreCase(node)) nI = j;
+                else if (!Double.isNaN(num(v)) && j != tI && j != nI) numeric.add(j);
+            }
+            if (fI < 0 && !numeric.isEmpty()) fI = numeric.get(0);
+            if (rI < 0 && numeric.size() > 1) rI = numeric.get(1);
+        }
+
+        for (int i = 0; i < rows.length(); i++) {
+            JSONArray r = rows.optJSONArray(i);
+            if (r == null) continue;
+            if (nI >= 0) {
+                if (!r.optString(nI, "").trim().equalsIgnoreCase(node)) continue;
+            } else if (!r.toString().toLowerCase(Locale.ROOT).contains(node.toLowerCase(Locale.ROOT))) {
+                continue;
+            }
+            LmpScreen.Interval it = new LmpScreen.Interval();
+            it.time = tI >= 0 ? r.optString(tI, "").trim() : "";
+            it.fin = fI >= 0 ? num(r.optString(fI, "")) : Double.NaN;
+            it.rtd = rI >= 0 ? num(r.optString(rI, "")) : Double.NaN;
+            for (int j = 0; j < r.length(); j++) {
+                if (j == tI || j == nI || j == fI || j == rI) continue;
+                String v = r.optString(j, "").trim();
+                if (!v.isEmpty() && !hd[j].isEmpty()) it.extra.add(new String[]{hd[j], v});
+            }
+            out.add(it);
+        }
+        // newest first
+        if (out.size() > 1) {
+            java.text.SimpleDateFormat f = new java.text.SimpleDateFormat("MM/dd/yyyy HH:mm", Locale.US);
+            try {
+                java.util.Date a = f.parse(out.get(0).time), b = f.parse(out.get(out.size() - 1).time);
+                if (a != null && b != null && a.before(b)) java.util.Collections.reverse(out);
+            } catch (Exception ignored) {
+            }
+        }
+        return out;
+    }
+
     // ------------------------------------------------------------------ site navigation
 
     private static final String DEFAULT_NODE = "14SRL_T1L1";
@@ -1099,9 +1239,11 @@ public class MainActivity extends AppCompatActivity {
             return;
         }
         lastPath = path;
-        show(Screen.WEB);
+        if (screen != Screen.LMP) {
+            show(Screen.WEB);
+            toast("Opening " + path[path.length - 1] + "...");
+        }
         final int token = ++navToken;
-        toast("Opening " + path[path.length - 1] + "...");
         cur().evaluateJavascript(mpiJs, null);
         navStep(path, 0, 0, thenCards, token);
     }
@@ -1117,11 +1259,17 @@ public class MainActivity extends AppCompatActivity {
             if (token != navToken) return;
             if (o != null && o.optBoolean("ok")) {
                 ev("menu: " + path[i]);
+                if (screen == Screen.LMP) lmpScreen.showLoading("Opening " + path[i] + "...");
                 h.postDelayed(() -> navStep(path, i + 1, 0, thenCards, token), 900);
-            } else if (tries < 6) {
-                h.postDelayed(() -> navStep(path, i, tries + 1, thenCards, token), 700);
+            } else if (tries < 25) {
+                // the site's menus can take a while to build after sign-in
+                h.postDelayed(() -> navStep(path, i, tries + 1, thenCards, token), 1000);
             } else {
                 ev("menu item not found: " + path[i]);
+                if (screen == Screen.LMP) {
+                    lmpScreen.showError("Couldn't find \"" + path[i] + "\" on the MPI site.");
+                    return;
+                }
                 toast("Couldn't find \"" + path[i] + "\" on the page. Use the menu \u22ee > Show site menu items and send me a screenshot.");
             }
         });
@@ -1135,6 +1283,7 @@ public class MainActivity extends AppCompatActivity {
         if (token != navToken) return;
         final String node = priceNode();
         pendingFilter = node;
+        if (screen == Screen.LMP && tries == 0) lmpScreen.showLoading("Filtering to " + node + "...");
         cur().evaluateJavascript(mpiJs, null);
         js("__mpi.filterButtons()", list -> {
             if (token != navToken) return;
@@ -1188,9 +1337,20 @@ public class MainActivity extends AppCompatActivity {
             }
             if (rows != null && rows.length() > 0 && (hasNode || tries >= 12)) {
                 if (!hasNode) ev("filtered rows for " + pendingFilter + " not visible yet");
-                openCards();
+                if (screen == Screen.LMP) {
+                    String node = pendingFilter == null ? priceNode() : pendingFilter;
+                    pendingFilter = null;
+                    lmpRows.clear();
+                    lmpRows.addAll(parseLmp(o, node));
+                    lmpScreen.setData(node, lmpRows, true);
+                    if (lmpRows.isEmpty()) lmpScreen.showError("No LMP rows for " + node + " were found on the page.");
+                } else {
+                    openCards();
+                }
             } else if (tries < 20) {
                 h.postDelayed(() -> waitForGrid(tries + 1, token), 1000);
+            } else if (screen == Screen.LMP) {
+                lmpScreen.showError("The LMP page opened but its data didn't load.");
             } else {
                 toast("The page opened, but no data table showed up yet. Tap the cards icon once it loads.");
             }
@@ -1201,7 +1361,13 @@ public class MainActivity extends AppCompatActivity {
         screen = s;
         cardsPanel.setVisibility(s == Screen.CARDS ? View.VISIBLE : View.GONE);
         if (s == Screen.CARDS) cardsPanel.bringToFront();
-        if (getSupportActionBar() != null) {
+        lmpScreen.setVisibility(s == Screen.LMP ? View.VISIBLE : View.GONE);
+        if (s == Screen.LMP) lmpScreen.bringToFront();
+        toolbar.setNavigationIcon(s == Screen.LMP ? null : tinted(R.drawable.ic_arrow_back, Color.WHITE));
+        if (getSupportActionBar() != null && s == Screen.LMP) {
+            getSupportActionBar().setTitle("DIPC LMPs");
+            getSupportActionBar().setSubtitle(priceNode());
+        } else if (getSupportActionBar() != null) {
             if (s == Screen.WEB) {
                 getSupportActionBar().setTitle(pageTitle.isEmpty() ? "MPI UIP" : pageTitle);
                 getSupportActionBar().setSubtitle("Website view");

@@ -430,14 +430,18 @@
       var re = dir > 0 ? /^(next|next page|>|>>|›|»|more)$/i : /^(prev|previous|prev page|<|<<|‹|«)$/i;
       var ds = docs();
       for (var k = 0; k < ds.length; k++) {
-        var bs = ds[k].querySelectorAll('a, button, input[type=button], input[type=submit], input[type=image]');
+        var bs = ds[k].querySelectorAll('a, button, input[type=button], input[type=submit], input[type=image], img[title], img[alt], [title], [role=button]');
         for (var i = 0; i < bs.length; i++) {
           var b = bs[i];
           if (!vis(b) || b.disabled) continue;
           var l = labelOf(b);
           var h = (b.getAttribute('aria-label') || '') + ' ' + (b.className || '') + ' ' + (b.title || '');
           var rel = dir > 0 ? /next/i : /prev/i;
-          if (re.test(l) || (rel.test(h) && !/last|first/i.test(h))) { b.click(); return JSON.stringify({ r: 'ok' }); }
+          if (re.test(l) || (rel.test(h + ' ' + (b.alt || '') + ' ' + (b.src || '')) && !/last|first|end|begin/i.test(h + ' ' + (b.src || '')))) {
+            var w = b.ownerDocument.defaultView || window;
+            ['mousedown', 'mouseup', 'click'].forEach(function (n) { b.dispatchEvent(new w.MouseEvent(n, { bubbles: true, cancelable: true, view: w })); });
+            return JSON.stringify({ r: 'ok' });
+          }
         }
       }
       return JSON.stringify({ r: 'nf' });

@@ -16,6 +16,7 @@
             android:background="@color/primary"
             android:elevation="4dp"
             android:theme="@style/ThemeOverlay.MaterialComponents.Dark.ActionBar"
+            app:popupTheme="@style/ThemeOverlay.MaterialComponents.Light"
             app:subtitleTextColor="#CCFFFFFF"
             app:titleTextColor="#FFFFFF" />
 
