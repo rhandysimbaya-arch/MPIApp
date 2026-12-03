@@ -336,7 +336,7 @@ public class LmpScreen extends FrameLayout {
 
         fillHero();
         fillStats();
-        computeProjection(node);
+        // forecast removed at the user's request: proj/projTimes stay empty
         chart.setData(rows, selected);
         applyMode();
         buildTable();
@@ -436,7 +436,7 @@ public class LmpScreen extends FrameLayout {
         segLine.setTextColor(barMode ? GRAY : Color.WHITE);
         segBars.setBackground(barMode ? round(NAVY, 15) : null);
         segBars.setTextColor(barMode ? Color.WHITE : GRAY);
-        chartTitle.setText(barMode ? "LMPs per interval  \u2022  dashed = forecast" : "Final LMP per interval  \u2022  dashed = forecast");
+        chartTitle.setText(barMode ? "LMPs per interval" : "Final LMP per interval");
         chips.removeAllViews();
         if (barMode) {
             for (int i = 0; i < numericCols.size(); i++) {

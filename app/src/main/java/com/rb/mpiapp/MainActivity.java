@@ -719,10 +719,17 @@ public class MainActivity extends AppCompatActivity {
         btnLogin.setOnClickListener(v -> doLogin());
         findViewById(R.id.tvWebLogin).setOnClickListener(v -> useWebLogin());
         findViewById(R.id.btnGear).setOnClickListener(v -> {
-            androidx.appcompat.widget.PopupMenu pm = new androidx.appcompat.widget.PopupMenu(this, v);
-            pm.getMenu().add(0, 1, 0, "Use website login instead");
-            pm.getMenu().add(0, 2, 1, "Test connection");
-            pm.getMenu().add(0, 3, 2, "Install my digital certificate (.p12 / .pfx)");
+            android.content.Context th = new androidx.appcompat.view.ContextThemeWrapper(this, R.style.ThemeOverlay_Mpi_Popup);
+            androidx.appcompat.widget.PopupMenu pm = new androidx.appcompat.widget.PopupMenu(th, v, android.view.Gravity.END);
+            int navy = 0xFF0F4271;
+            pm.getMenu().add(0, 1, 0, "Use website login instead").setIcon(tinted(R.drawable.ic_web, navy));
+            pm.getMenu().add(0, 2, 1, "Test connection").setIcon(tinted(R.drawable.ic_wifi, navy));
+            pm.getMenu().add(0, 3, 2, "Install my digital certificate").setIcon(tinted(R.drawable.ic_key, navy));
+            showMenuIcons(pm.getMenu());
+            try {
+                pm.getClass().getMethod("setForceShowIcon", boolean.class).invoke(pm, true);
+            } catch (Exception ignored) {
+            }
             pm.setOnMenuItemClickListener(it -> {
                 int id = it.getItemId();
                 findViewById(id == 1 ? R.id.tvWebLogin : id == 2 ? R.id.tvTest : R.id.tvCert).performClick();
@@ -1002,18 +1009,31 @@ public class MainActivity extends AppCompatActivity {
         out.setIcon(tinted(R.drawable.ic_logout, Color.WHITE));
         out.setShowAsAction(MenuItem.SHOW_AS_ACTION_ALWAYS);
 
-        m.add(0, 14, 3, "Switch to website view").setShowAsAction(MenuItem.SHOW_AS_ACTION_NEVER);
-        m.add(0, 10, 4, "DIPC LMPs").setShowAsAction(MenuItem.SHOW_AS_ACTION_NEVER);
-        m.add(0, 12, 5, "Change price node").setShowAsAction(MenuItem.SHOW_AS_ACTION_NEVER);
+        int navy = 0xFF0F4271;
+        m.add(0, 14, 3, "Switch to website view").setIcon(tinted(R.drawable.ic_swap, navy)).setShowAsAction(MenuItem.SHOW_AS_ACTION_NEVER);
+        m.add(0, 10, 4, "DIPC LMPs").setIcon(tinted(R.drawable.ic_chart, navy)).setShowAsAction(MenuItem.SHOW_AS_ACTION_NEVER);
+        m.add(0, 12, 5, "Change price node").setIcon(tinted(R.drawable.ic_place, navy)).setShowAsAction(MenuItem.SHOW_AS_ACTION_NEVER);
         MenuItem auto = m.add(0, 13, 6, "Open LMPs after sign-in");
+        auto.setIcon(tinted(R.drawable.ic_auto, navy));
         auto.setCheckable(true);
         auto.setChecked(prefs.getBoolean("autoLmp", true));
         auto.setShowAsAction(MenuItem.SHOW_AS_ACTION_NEVER);
-        m.add(0, 2, 7, "Website view").setShowAsAction(MenuItem.SHOW_AS_ACTION_NEVER);
-        m.add(0, 4, 8, "Website home (Status)").setShowAsAction(MenuItem.SHOW_AS_ACTION_NEVER);
-        m.add(0, 11, 9, "Show site menu items").setShowAsAction(MenuItem.SHOW_AS_ACTION_NEVER);
-        m.add(0, 6, 10, "Choose certificate again").setShowAsAction(MenuItem.SHOW_AS_ACTION_NEVER);
+        m.add(0, 2, 7, "Website view").setIcon(tinted(R.drawable.ic_web, navy)).setShowAsAction(MenuItem.SHOW_AS_ACTION_NEVER);
+        m.add(0, 4, 8, "Website home (Status)").setIcon(tinted(R.drawable.ic_home, navy)).setShowAsAction(MenuItem.SHOW_AS_ACTION_NEVER);
+        m.add(0, 11, 9, "Show site menu items").setIcon(tinted(R.drawable.ic_list, navy)).setShowAsAction(MenuItem.SHOW_AS_ACTION_NEVER);
+        m.add(0, 6, 10, "Choose certificate again").setIcon(tinted(R.drawable.ic_key, navy)).setShowAsAction(MenuItem.SHOW_AS_ACTION_NEVER);
+        showMenuIcons(m);
         return true;
+    }
+
+    /** Overflow and popup menus hide icons by default; turn them on. */
+    private static void showMenuIcons(Menu m) {
+        try {
+            java.lang.reflect.Method mt = m.getClass().getDeclaredMethod("setOptionalIconsVisible", boolean.class);
+            mt.setAccessible(true);
+            mt.invoke(m, true);
+        } catch (Exception ignored) {
+        }
     }
 
     @Override

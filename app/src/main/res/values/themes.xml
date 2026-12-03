@@ -8,5 +8,41 @@
         <item name="colorOnSecondary">@android:color/white</item>
         <item name="android:statusBarColor">@color/primary_dark</item>
         <item name="android:windowBackground">@color/bg</item>
+        <item name="popupMenuStyle">@style/MpiPopupMenu</item>
+        <item name="android:popupMenuStyle">@style/MpiPopupMenu</item>
+        <item name="textAppearanceLargePopupMenu">@style/MpiPopupText</item>
+        <item name="textAppearanceSmallPopupMenu">@style/MpiPopupText</item>
+    </style>
+
+    <!-- Menus (gear and three dots): white rounded card, navy text, like the rest of the app -->
+    <style name="ThemeOverlay.Mpi.Popup" parent="ThemeOverlay.MaterialComponents.Light">
+        <item name="popupMenuStyle">@style/MpiPopupMenu</item>
+        <item name="android:popupMenuStyle">@style/MpiPopupMenu</item>
+        <item name="actionOverflowMenuStyle">@style/MpiOverflowMenu</item>
+        <item name="textAppearanceLargePopupMenu">@style/MpiPopupText</item>
+        <item name="textAppearanceSmallPopupMenu">@style/MpiPopupText</item>
+        <item name="android:textColorPrimary">@color/primary</item>
+        <item name="colorControlNormal">@color/primary</item>
+        <item name="colorAccent">@color/primary</item>
+        <item name="colorSecondary">@color/primary</item>
+    </style>
+
+    <style name="MpiPopupMenu" parent="Widget.MaterialComponents.PopupMenu">
+        <item name="android:popupBackground">@drawable/bg_popup</item>
+        <item name="android:popupElevation">10dp</item>
+        <item name="overlapAnchor">false</item>
+        <item name="android:dropDownVerticalOffset">6dp</item>
+    </style>
+
+    <style name="MpiOverflowMenu" parent="Widget.MaterialComponents.PopupMenu.Overflow">
+        <item name="android:popupBackground">@drawable/bg_popup</item>
+        <item name="android:popupElevation">10dp</item>
+        <item name="overlapAnchor">false</item>
+        <item name="android:dropDownVerticalOffset">6dp</item>
+    </style>
+
+    <style name="MpiPopupText" parent="TextAppearance.MaterialComponents.Subtitle1">
+        <item name="android:textColor">@color/primary</item>
+        <item name="android:textSize">15sp</item>
     </style>
 </resources>
