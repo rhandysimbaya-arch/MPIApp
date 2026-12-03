@@ -195,7 +195,9 @@ public class MainActivity extends AppCompatActivity {
         tvReadyHint = findViewById(R.id.tvReadyHint);
         tvReadyHint.setOnClickListener(v -> {
             if (!stuckReload || siteReady) return;
-            reloadSignIn("user tapped reload", false);
+            boolean waitingOnSession = lastInstAction > System.currentTimeMillis();
+            lastInstAction = 0;
+            reloadSignIn("user tapped reload", waitingOnSession);
         });
         cardInfo = findViewById(R.id.cardInfo);
         cardList = findViewById(R.id.cardList);
@@ -946,6 +948,10 @@ public class MainActivity extends AppCompatActivity {
             if (!siteReady) ev("sign-in form ready");
             setReadiness(true, 100, "Ready \u2014 you can sign in now",
                     "Enter your MPI username and password, then tap Login.");
+        } else if (inst && lastInstAction > System.currentTimeMillis()) {
+            // gave up for now: ask the user to close the other session
+            setReadiness(false, 90, "The site still sees another MPI session",
+                    "Sign out of MPI on your computer or other device, then tap here to try again.");
         } else if (inst) {
             setReadiness(false, 60 + Math.min(30, instTries * 10), "Clearing your previous session...",
                     "The site still had an old session open. This takes a few seconds.");
@@ -965,7 +971,7 @@ public class MainActivity extends AppCompatActivity {
                     secs > 25 ? "The page loaded but the sign-in form hasn't appeared. Tap here to reload it."
                             : "Almost there. Sign-in unlocks in a moment.");
         }
-        stuckReload = !login && !inst && secs > 25;
+        stuckReload = (!login && !inst && secs > 25) || (inst && lastInstAction > System.currentTimeMillis());
         if (login) {
             autoReloads = 0;
             instTries = 0;
