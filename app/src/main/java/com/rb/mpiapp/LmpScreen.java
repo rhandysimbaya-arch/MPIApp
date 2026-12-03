@@ -76,12 +76,14 @@ public class LmpScreen extends FrameLayout {
 
     private final TextView tvNode, tvLatestTime, tvLatest, tvRtd, tvChange, tvInfo;
     private final TextView tvMin, tvAvg, tvMax, tvCount;
-    private final LinearLayout chips;
+    private LinearLayout chips;
     private final ChartView chart;
     private final LinearLayout table;
     private final TextView btnOlder;
 
     private List<Interval> rows = new ArrayList<>();
+    private TextView chartTitle, segLine, segBars;
+    private boolean barMode = false;
     private final List<String> numericCols = new ArrayList<>();
     private final Set<String> shown = new LinkedHashSet<>();
     private int selected = -1; // index into rows (newest first)
@@ -89,6 +91,7 @@ public class LmpScreen extends FrameLayout {
     public LmpScreen(Context c, Actions a) {
         super(c);
         actions = a;
+        barMode = c.getSharedPreferences("lmpui", Context.MODE_PRIVATE).getBoolean("bars", false);
         setBackgroundColor(BG);
         setClickable(true);
 
@@ -153,11 +156,30 @@ public class LmpScreen extends FrameLayout {
 
         // ---- chart card
         LinearLayout chartCard = card(c);
-        chartCard.addView(text(c, "Final LMP per interval", 15, TEXT, true));
-        TextView hint = text(c, "PHP/MWh. Tap a point or a table row to see that interval.", 11, GRAY, false);
-        hint.setPadding(0, dp(2), 0, dp(4));
+        chartTitle = text(c, "Final LMP per interval", 15, TEXT, true);
+        chartCard.addView(chartTitle);
+        TextView hint = text(c, "PHP/MWh. Tap the graph or a table row to see an interval.", 11, GRAY, false);
+        hint.setPadding(0, dp(2), 0, dp(8));
         chartCard.addView(hint);
-        chips = null;
+
+        // switch: Final LMP line  |  All LMPs bars
+        LinearLayout seg = new LinearLayout(c);
+        seg.setBackground(round(0xFFE3EAF3, 18));
+        seg.setPadding(dp(3), dp(3), dp(3), dp(3));
+        segLine = segBtn(c, "Final LMP \u2022 Line");
+        segBars = segBtn(c, "All LMPs \u2022 Bars");
+        seg.addView(segLine, new LinearLayout.LayoutParams(0, -2, 1));
+        seg.addView(segBars, new LinearLayout.LayoutParams(0, -2, 1));
+        segLine.setOnClickListener(v -> setMode(false));
+        segBars.setOnClickListener(v -> setMode(true));
+        chartCard.addView(seg, new LinearLayout.LayoutParams(-1, -2));
+        chips = new LinearLayout(c);
+        chips.setOrientation(LinearLayout.HORIZONTAL);
+        chips.setPadding(0, dp(8), 0, 0);
+        HorizontalScrollView legendScroll = new HorizontalScrollView(c);
+        legendScroll.setHorizontalScrollBarEnabled(false);
+        legendScroll.addView(chips);
+        chartCard.addView(legendScroll);
         chart = new ChartView(c);
         LinearLayout.LayoutParams cp = new LinearLayout.LayoutParams(-1, dp(250));
         cp.topMargin = dp(6);
@@ -225,6 +247,7 @@ public class LmpScreen extends FrameLayout {
         statusScroll.addView(statusBox, new ViewGroup.LayoutParams(-1, -2));
         statusWrap = statusScroll;
         addView(statusScroll, new LayoutParams(-1, -1));
+        applyMode();
     }
 
     // ------------------------------------------------------------------ public state
@@ -289,10 +312,40 @@ public class LmpScreen extends FrameLayout {
         fillHero();
         fillStats();
         chart.setData(rows, selected);
+        applyMode();
         buildTable();
     }
 
-    // ------------------------------------------------------------------ sections
+    private TextView segBtn(Context c, String label) {
+        TextView t = text(c, label, 13, GRAY, true);
+        t.setGravity(Gravity.CENTER);
+        t.setPadding(dp(8), dp(8), dp(8), dp(8));
+        return t;
+    }
+
+    private void setMode(boolean bars) {
+        barMode = bars;
+        getContext().getSharedPreferences("lmpui", Context.MODE_PRIVATE).edit().putBoolean("bars", bars).apply();
+        applyMode();
+    }
+
+    private void applyMode() {
+        segLine.setBackground(barMode ? null : round(NAVY, 15));
+        segLine.setTextColor(barMode ? GRAY : Color.WHITE);
+        segBars.setBackground(barMode ? round(NAVY, 15) : null);
+        segBars.setTextColor(barMode ? Color.WHITE : GRAY);
+        chartTitle.setText(barMode ? "LMPs per interval" : "Final LMP per interval");
+        chips.removeAllViews();
+        if (barMode) {
+            for (int i = 0; i < numericCols.size(); i++) {
+                TextView l = text(getContext(), "\u25A0 " + numericCols.get(i), 12, PALETTE[i % PALETTE.length], true);
+                l.setPadding(0, 0, dp(12), 0);
+                chips.addView(l);
+            }
+        }
+        chips.setVisibility(barMode ? VISIBLE : GONE);
+        chart.setMode(barMode, numericCols);
+    }
 
     private void fillHero() {
         if (rows.isEmpty()) {
@@ -487,6 +540,15 @@ public class LmpScreen extends FrameLayout {
     class ChartView extends View {
         private final List<Interval> data = new ArrayList<>();
         private int sel = -1;
+        private boolean bars = false;
+        private final List<String> cols = new ArrayList<>();
+
+        void setMode(boolean b, List<String> numeric) {
+            bars = b;
+            cols.clear();
+            cols.addAll(numeric);
+            invalidate();
+        }
         private final Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
         private final DecimalFormat axis = new DecimalFormat("#,##0");
         private final DecimalFormat k1 = new DecimalFormat("0.0");
@@ -517,6 +579,7 @@ public class LmpScreen extends FrameLayout {
 
         private float xOf(int i) {
             int n = data.size();
+            if (bars) return left() + (right() - left()) * (i + 0.5f) / Math.max(1, n);
             return n <= 1 ? (left() + right()) / 2 : left() + (right() - left()) * i / (n - 1f);
         }
 
@@ -546,10 +609,114 @@ public class LmpScreen extends FrameLayout {
             return super.performClick();
         }
 
-        @Override
-        protected void onDraw(Canvas c) {
+        /** Grouped bars: one group per interval, one bar per LMP column. */
+        private void drawBars(Canvas c) {
             float w = getWidth(), h = getHeight();
             float top = dp(34), bottom = h - dp(26), left = left(), right = right();
+            p.setShader(null);
+            p.setStyle(Paint.Style.FILL);
+            p.setTypeface(Typeface.DEFAULT);
+            int n = data.size();
+            double mn = 0, mx = -Double.MAX_VALUE;
+            for (Interval it : data)
+                for (String k : cols) {
+                    double v = num(it.cols.get(k));
+                    if (Double.isNaN(v)) continue;
+                    mn = Math.min(mn, v);
+                    mx = Math.max(mx, v);
+                }
+            if (n == 0 || mx == -Double.MAX_VALUE) {
+                p.setColor(GRAY);
+                p.setTextSize(dp(12));
+                p.setTextAlign(Paint.Align.CENTER);
+                c.drawText("No data yet", w / 2, h / 2, p);
+                return;
+            }
+            if (mx - mn < 1e-9) mx = mn + 1;
+            mx += (mx - mn) * 0.08;
+            final double MN = mn, MX = mx;
+
+            p.setTextSize(dp(10));
+            p.setStrokeWidth(dp(1));
+            for (int i = 0; i <= 4; i++) {
+                double v = MN + (MX - MN) * i / 4.0;
+                float y = (float) (bottom - (v - MN) / (MX - MN) * (bottom - top));
+                p.setColor(0xFFE8ECF1);
+                c.drawLine(left, y, right, y, p);
+                p.setColor(GRAY);
+                p.setTextAlign(Paint.Align.RIGHT);
+                c.drawText(compact(v), left - dp(6), y + dp(4), p);
+            }
+            float zeroY = (float) (bottom - (0 - MN) / (MX - MN) * (bottom - top));
+            if (MN < 0) {
+                p.setColor(0xFF9AA5B1);
+                c.drawLine(left, zeroY, right, zeroY, p);
+            }
+
+            float slot = (right - left) / n;
+            if (sel >= 0 && sel < n) {
+                p.setColor(0x220F4271);
+                c.drawRect(left + slot * sel, top - dp(8), left + slot * (sel + 1), bottom, p);
+            }
+            float group = slot * 0.82f, bw = group / cols.size();
+            for (int i = 0; i < n; i++) {
+                float gx = left + slot * i + (slot - group) / 2;
+                for (int k = 0; k < cols.size(); k++) {
+                    double v = num(data.get(i).cols.get(cols.get(k)));
+                    if (Double.isNaN(v)) continue;
+                    float y = (float) (bottom - (v - MN) / (MX - MN) * (bottom - top));
+                    int col = PALETTE[k % PALETTE.length];
+                    p.setColor(sel < 0 || i == sel ? col : (col & 0x00FFFFFF) | 0x66000000);
+                    c.drawRect(gx + bw * k + bw * 0.08f, Math.min(y, zeroY), gx + bw * (k + 1) - bw * 0.08f, Math.max(y, zeroY), p);
+                }
+            }
+
+            p.setTextSize(dp(10));
+            p.setTextAlign(Paint.Align.CENTER);
+            int every = slot >= dp(30) ? 1 : (int) Math.ceil(dp(30) / slot);
+            for (int i = 0; i < n; i++) {
+                if (i % every != 0 && i != n - 1 && i != sel) continue;
+                p.setColor(i == sel ? NAVY : GRAY);
+                c.drawText(data.get(i).clock(), left + slot * (i + 0.5f), h - dp(8), p);
+            }
+
+            if (sel >= 0 && sel < n) {
+                Interval it = data.get(sel);
+                List<String> lines = new ArrayList<>();
+                lines.add(it.time);
+                for (String k : cols) lines.add(k + "  " + money.format(num(it.cols.get(k))));
+                p.setTextSize(dp(11));
+                p.setTextAlign(Paint.Align.LEFT);
+                float tw = 0;
+                for (String l : lines) tw = Math.max(tw, p.measureText(l));
+                float bwid = tw + dp(16), bh = lines.size() * dp(15) + dp(10);
+                float cx = left + slot * (sel + 0.5f);
+                float bx = cx + dp(10) + bwid < right ? cx + dp(10) : Math.max(left, cx - dp(10) - bwid);
+                RectF box = new RectF(bx, top, bx + bwid, top + bh);
+                p.setColor(0xF2FFFFFF);
+                c.drawRoundRect(box, dp(8), dp(8), p);
+                p.setStyle(Paint.Style.STROKE);
+                p.setColor(0xFFCFD8E3);
+                c.drawRoundRect(box, dp(8), dp(8), p);
+                p.setStyle(Paint.Style.FILL);
+                for (int i = 0; i < lines.size(); i++) {
+                    p.setColor(i == 0 ? TEXT : PALETTE[(i - 1) % PALETTE.length]);
+                    p.setTypeface(i == 0 ? Typeface.DEFAULT_BOLD : Typeface.DEFAULT);
+                    c.drawText(lines.get(i), bx + dp(8), box.top + dp(16) + i * dp(15), p);
+                }
+                p.setTypeface(Typeface.DEFAULT);
+            }
+        }
+
+        @Override
+        protected void onDraw(Canvas c) {
+            if (bars && !cols.isEmpty()) {
+                drawBars(c);
+                return;
+            }
+            float w = getWidth(), h = getHeight();
+            float top = dp(34), bottom = h - dp(26), left = left(), right = right();
+            p.setShader(null);
             p.setPathEffect(null);
             p.setTypeface(Typeface.DEFAULT);
             p.setStyle(Paint.Style.FILL);
