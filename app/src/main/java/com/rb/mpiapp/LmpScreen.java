@@ -86,7 +86,8 @@ public class LmpScreen extends FrameLayout {
     private LinearLayout projCard, projList;
     private final List<String> projTimes = new ArrayList<>();
     private List<Forecast.Point> proj = new ArrayList<>();
-    private static final int PROJ_STEPS = 6;
+    private static final int PROJ_STEPS = 3;
+    private final java.util.Map<String, List<Forecast.Point>> projCols = new java.util.HashMap<>();
     private static final java.text.SimpleDateFormat TF = new java.text.SimpleDateFormat("MM/dd/yyyy HH:mm", java.util.Locale.US);
     private boolean barMode = false;
     private final List<String> numericCols = new ArrayList<>();
@@ -207,7 +208,8 @@ public class LmpScreen extends FrameLayout {
         TextView note = text(c, "Statistical trend estimate from the recent Final LMP intervals (80% range). "
                 + "Not an IEMOP forecast; it cannot anticipate sudden price spikes.", 11, GRAY, false);
         projCard.addView(note);
-        content.addView(projCard, lp(-1, -2, 12));
+        // forecast is shown on the graph only
+        projCard.setVisibility(GONE);
 
         // ---- table
         LinearLayout tableHead = row(c);
@@ -381,6 +383,12 @@ public class LmpScreen extends FrameLayout {
         List<Double> series = new ArrayList<>();
         for (int i = start; i < keys.size(); i++) series.add(hist.get(keys.get(i)));
         proj = Forecast.project(series, PROJ_STEPS);
+        projCols.clear();
+        for (String k : numericCols) {
+            List<Double> col = new ArrayList<>();
+            for (int i = rows.size() - 1; i >= 0; i--) col.add(num(rows.get(i).cols.get(k)));
+            projCols.put(k, Forecast.project(col, PROJ_STEPS));
+        }
         long last = keys.get(keys.size() - 1);
         java.text.SimpleDateFormat hm = new java.text.SimpleDateFormat("HH:mm", java.util.Locale.US);
         for (int h = 1; h <= proj.size(); h++) projTimes.add(hm.format(new java.util.Date(last + h * 5 * 60000L)));
@@ -389,7 +397,7 @@ public class LmpScreen extends FrameLayout {
 
     private void showProjection() {
         projList.removeAllViews();
-        projCard.setVisibility(proj.isEmpty() ? GONE : VISIBLE);
+        projCard.setVisibility(GONE);
         double latest = rows.isEmpty() ? Double.NaN : rows.get(0).fin;
         for (int i = 0; i < proj.size(); i++) {
             Forecast.Point fp = proj.get(i);
@@ -428,7 +436,7 @@ public class LmpScreen extends FrameLayout {
         segLine.setTextColor(barMode ? GRAY : Color.WHITE);
         segBars.setBackground(barMode ? round(NAVY, 15) : null);
         segBars.setTextColor(barMode ? Color.WHITE : GRAY);
-        chartTitle.setText(barMode ? "LMPs per interval" : "Final LMP per interval  \u2022  dashed = projection");
+        chartTitle.setText(barMode ? "LMPs per interval  \u2022  dashed = forecast" : "Final LMP per interval  \u2022  dashed = forecast");
         chips.removeAllViews();
         if (barMode) {
             for (int i = 0; i < numericCols.size(); i++) {
@@ -673,7 +681,7 @@ public class LmpScreen extends FrameLayout {
 
         private float xOf(int i) {
             int n = data.size();
-            if (bars) return left() + (right() - left()) * (i + 0.5f) / Math.max(1, n);
+            if (bars) return left() + (right() - left()) * (i + 0.5f) / Math.max(1, n + projTimes.size());
             int total = n + proj.size();
             return total <= 1 ? (left() + right()) / 2 : left() + (right() - left()) * i / (total - 1f);
         }
@@ -720,6 +728,13 @@ public class LmpScreen extends FrameLayout {
                     mn = Math.min(mn, v);
                     mx = Math.max(mx, v);
                 }
+            for (String k : cols) {
+                List<Forecast.Point> fl = projCols.get(k);
+                if (fl != null) for (Forecast.Point fp : fl) {
+                    mn = Math.min(mn, fp.value);
+                    mx = Math.max(mx, fp.value);
+                }
+            }
             if (n == 0 || mx == -Double.MAX_VALUE) {
                 p.setColor(GRAY);
                 p.setTextSize(dp(12));
@@ -748,7 +763,8 @@ public class LmpScreen extends FrameLayout {
                 c.drawLine(left, zeroY, right, zeroY, p);
             }
 
-            float slot = (right - left) / n;
+            int fsteps = projTimes.size();
+            float slot = (right - left) / (n + fsteps);
             if (sel >= 0 && sel < n) {
                 p.setColor(0x220F4271);
                 c.drawRect(left + slot * sel, top - dp(8), left + slot * (sel + 1), bottom, p);
@@ -763,6 +779,40 @@ public class LmpScreen extends FrameLayout {
                     int col = PALETTE[k % PALETTE.length];
                     p.setColor(sel < 0 || i == sel ? col : (col & 0x00FFFFFF) | 0x66000000);
                     c.drawRect(gx + bw * k + bw * 0.08f, Math.min(y, zeroY), gx + bw * (k + 1) - bw * 0.08f, Math.max(y, zeroY), p);
+                }
+            }
+
+            // forecast bars: dashed outlines, light fill
+            if (fsteps > 0) {
+                float gap = left + slot * n;
+                p.setColor(0x558E24AA);
+                p.setStrokeWidth(dp(1));
+                c.drawLine(gap, top - dp(6), gap, bottom, p);
+                DashPathEffect dash = new DashPathEffect(new float[]{dp(4), dp(3)}, 0);
+                for (int f = 0; f < fsteps; f++) {
+                    float gx = left + slot * (n + f) + (slot - group) / 2;
+                    for (int k = 0; k < cols.size(); k++) {
+                        List<Forecast.Point> fl = projCols.get(cols.get(k));
+                        if (fl == null || f >= fl.size()) continue;
+                        double v = fl.get(f).value;
+                        float y = (float) (bottom - (v - MN) / (MX - MN) * (bottom - top));
+                        int col = PALETTE[k % PALETTE.length];
+                        RectF r = new RectF(gx + bw * k + bw * 0.08f, Math.min(y, zeroY), gx + bw * (k + 1) - bw * 0.08f, Math.max(y, zeroY));
+                        p.setStyle(Paint.Style.FILL);
+                        p.setColor((col & 0x00FFFFFF) | 0x22000000);
+                        c.drawRect(r, p);
+                        p.setStyle(Paint.Style.STROKE);
+                        p.setStrokeWidth(dp(1.5f));
+                        p.setPathEffect(dash);
+                        p.setColor(col);
+                        c.drawRect(r, p);
+                        p.setPathEffect(null);
+                        p.setStyle(Paint.Style.FILL);
+                    }
+                    p.setTextSize(dp(10));
+                    p.setTextAlign(Paint.Align.CENTER);
+                    p.setColor(0xFF8E24AA);
+                    c.drawText(projTimes.get(f), left + slot * (n + f + 0.5f), h - dp(8), p);
                 }
             }
 
