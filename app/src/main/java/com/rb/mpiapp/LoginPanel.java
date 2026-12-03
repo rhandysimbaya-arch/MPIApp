@@ -145,7 +145,7 @@ final class LoginPanel {
 
     /**
      * The readiness bar. Fields and the Login button unlock only when ready. A hint that
-     * contains "Tap here" is shown in red and can be tapped to reload.
+     * says "tap here" is shown in red and can be tapped to reload.
      */
     void setReadiness(boolean isReady, int pct, String title, String hint) {
         ready = isReady;
@@ -157,7 +157,7 @@ final class LoginPanel {
         tvReady.setTextColor(isReady ? col : Color.parseColor("#212121"));
         tvReadyPct.setText(isReady ? "✓ Ready" : pct + "%");
         tvReadyPct.setTextColor(isReady ? col : Color.parseColor("#757575"));
-        hintTappable = !isReady && hint.contains("Tap here");
+        hintTappable = !isReady && hint.toLowerCase(java.util.Locale.ROOT).contains("tap here");
         tvReadyHint.setText(hint);
         tvReadyHint.setTextColor(hintTappable ? Color.parseColor("#C62828") : Color.parseColor("#757575"));
         inUser.setEnabled(isReady);
