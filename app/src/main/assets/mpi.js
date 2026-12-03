@@ -397,8 +397,9 @@
         if (lab) out.push('label html: ' + short((lab.parentElement || lab).outerHTML, 400));
       }
       try {
-        var g = JSON.parse(self.grid());
-        out.unshift('grid: ok=' + g.ok + ' heads=' + JSON.stringify(g.heads || []).substring(0, 120) + ' rows=' + (g.rows ? g.rows.length : 0)
+        var g = JSON.parse(self.grid(node));
+        self.whereNode(node).forEach(function (l) { out.unshift('node at: ' + l); });
+        out.unshift('grid: kind=' + g.kind + ' ok=' + g.ok + ' heads=' + JSON.stringify(g.heads || []).substring(0, 120) + ' rows=' + (g.rows ? g.rows.length : 0)
           + (g.rows && g.rows[0] ? ' first=' + JSON.stringify(g.rows[0]).substring(0, 140) : ''));
       } catch (e) { out.unshift('grid err ' + e); }
       return JSON.stringify({ ok: true, text: out.slice(0, 40).join('\n') });
@@ -489,10 +490,57 @@
       return { heads: heads, rows: rows };
     },
 
+    // Reads the LMP rows for one node straight from the page text:
+    // "12/03/2026 15:05  14SRL_T1L1  6,114.80  6,114.80  'No'  35,136.66  N  6,114.80  N  6,114.80"
+    textRows: function (node) {
+      var heads = ['Interval End', 'Price Node', 'Final LMP', 'RTD LMP', 'AP Flag', 'AP LMP', 'SEC Flag', 'SEC LMP', 'PSM Flag', 'PSM LMP'];
+      if (!node) return { heads: heads, rows: [] };
+      var esc = node.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+      var dtRe = /^\d{1,2}\/\d{1,2}\/\d{4}$/;
+      var ds = docs(), rows = [], seen = {};
+      for (var k = 0; k < ds.length; k++) {
+        var t = txt(ds[k]);
+        var re = new RegExp('(\\d{1,2}/\\d{1,2}/\\d{4}\\s+\\d{1,2}:\\d{2})\\s+(' + esc + ')\\b((?:\\s+\\S+){0,8})', 'gi');
+        var m;
+        while ((m = re.exec(t)) !== null) {
+          var rest = m[3].trim().split(/\s+/), vals = [];
+          for (var i = 0; i < rest.length; i++) {
+            if (dtRe.test(rest[i])) break; // next row started
+            vals.push(rest[i].replace(/'/g, ''));
+          }
+          var key = m[1].replace(/\s+/g, ' ');
+          if (seen[key]) continue;
+          seen[key] = 1;
+          rows.push([key, m[2]].concat(vals));
+        }
+      }
+      return { heads: heads, rows: rows };
+    },
+
+    // Where the node's text sits in the page, for troubleshooting.
+    whereNode: function (node) {
+      var ds = docs(), out = [];
+      for (var k = 0; k < ds.length && out.length < 2; k++) {
+        var w = ds[k].createTreeWalker(ds[k].body, 4), n;
+        while ((n = w.nextNode()) && out.length < 2) {
+          if (n.nodeValue.indexOf(node) < 0) continue;
+          var chain = [], e = n.parentElement;
+          for (var i = 0; e && i < 6; i++, e = e.parentElement) chain.push(e.tagName + (e.className ? '.' + String(e.className).split(' ')[0] : ''));
+          var row = n.parentElement && (n.parentElement.closest('tr') || n.parentElement.parentElement);
+          out.push(chain.join('<') + ' | row text: ' + ((row && row.innerText) || '').replace(/\s+/g, ' ').substring(0, 120));
+        }
+      }
+      return out;
+    },
+
     // Data grids: ARIA grids, dojox grids, dgrid, then plain tables.
-    grid: function () {
+    grid: function (node) {
       var sc = this.scanRows();
       if (sc.rows.length) return JSON.stringify({ ok: true, heads: sc.heads, rows: sc.rows, total: '', kind: 'scan' });
+      if (node) {
+        var tr = this.textRows(node);
+        if (tr.rows.length) return JSON.stringify({ ok: true, heads: tr.heads, rows: tr.rows, total: '', kind: 'text' });
+      }
       function c(x) { return ((x && (x.innerText || x.textContent)) || '').replace(/\s+/g, ' ').trim(); }
       var ds = docs();
       for (var k = 0; k < ds.length; k++) {

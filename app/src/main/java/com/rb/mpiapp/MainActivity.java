@@ -1206,7 +1206,7 @@ public class MainActivity extends AppCompatActivity {
     }
 
     private void pollOlder(int tries, String firstOld) {
-        h.postDelayed(() -> js("__mpi.grid()", o -> {
+        h.postDelayed(() -> js("__mpi.grid(" + JSONObject.quote(pendingFilter != null ? pendingFilter : priceNode()) + ")", o -> {
             List<LmpScreen.Interval> more = parseLmp(o, priceNode());
             java.util.HashSet<String> seen = new java.util.HashSet<>();
             for (LmpScreen.Interval it : lmpRows) seen.add(it.time);
@@ -1426,7 +1426,7 @@ public class MainActivity extends AppCompatActivity {
     private void waitForGrid(int tries, int token) {
         if (token != navToken) return;
         cur().evaluateJavascript(mpiJs, null);
-        js("__mpi.grid()", o -> {
+        js("__mpi.grid(" + JSONObject.quote(pendingFilter != null ? pendingFilter : priceNode()) + ")", o -> {
             if (token != navToken) return;
             JSONArray rows = o == null ? null : o.optJSONArray("rows");
             boolean hasNode = pendingFilter == null;
@@ -1615,7 +1615,7 @@ public class MainActivity extends AppCompatActivity {
 
     private void openCards() {
         cur().evaluateJavascript(mpiJs, null);
-        js("__mpi.grid()", o -> {
+        js("__mpi.grid(" + JSONObject.quote(pendingFilter != null ? pendingFilter : priceNode()) + ")", o -> {
             JSONArray rows = o == null ? null : o.optJSONArray("rows");
             if (o == null || !o.optBoolean("ok") || rows == null || rows.length() == 0) {
                 toast("No table found on this page");
