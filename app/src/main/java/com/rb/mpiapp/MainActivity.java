@@ -339,7 +339,7 @@ public class MainActivity extends AppCompatActivity {
                     try {
                         if (v.getProgress() < 100 && started != null && started.equals(v.getUrl())
                                 && (v == web || popups.contains(v))) {
-                            if ((v.getTag() instanceof Integer ? (Integer) v.getTag() : 0) < 3) {
+                            if ((v.getTag() instanceof Integer ? (Integer) v.getTag() : 0) < 5) {
                                 v.setTag(tries + 1);
                                 ev("stalled at " + v.getProgress() + "% - retry " + (tries + 1));
                                 v.reload();
@@ -349,7 +349,7 @@ public class MainActivity extends AppCompatActivity {
                         }
                     } catch (Exception ignored) {
                     }
-                }, 20000);
+                }, 8000);
             }
 
             @Override
