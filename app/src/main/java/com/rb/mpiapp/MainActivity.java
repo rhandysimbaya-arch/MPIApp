@@ -64,6 +64,7 @@ import java.io.InputStream;
 import java.security.PrivateKey;
 import java.security.cert.X509Certificate;
 import java.util.ArrayList;
+import java.util.Date;
 import java.util.List;
 import java.util.Locale;
 
@@ -99,6 +100,18 @@ public class MainActivity extends AppCompatActivity {
     private boolean sslAllowed = false;
     private boolean sslDialogOpen = false;
     private boolean sslChecking = false;
+    private final java.util.ArrayList<String> events = new java.util.ArrayList<>();
+
+    private synchronized void ev(String msg) {
+        events.add(new java.text.SimpleDateFormat("HH:mm:ss", Locale.getDefault()).format(new Date()) + " " + msg);
+        while (events.size() > 25) events.remove(0);
+    }
+
+    private synchronized String evText() {
+        StringBuilder sb = new StringBuilder();
+        for (String e : events) sb.append(e).append("\n");
+        return sb.toString();
+    }
     private final CardAdapter cardAdapter = new CardAdapter();
 
     private final ActivityResultLauncher<Intent> certPicker = registerForActivityResult(
@@ -285,12 +298,14 @@ public class MainActivity extends AppCompatActivity {
 
             @Override
             public void onPageStarted(WebView v, String url, Bitmap f) {
+                ev("page started " + url);
                 loadError = "";
                 progress.setVisibility(View.VISIBLE);
             }
 
             @Override
             public void onReceivedError(WebView v, WebResourceRequest r, WebResourceError e) {
+                ev("error " + e.getErrorCode() + " " + e.getDescription() + " main=" + r.isForMainFrame());
                 if (r.isForMainFrame()) {
                     loadError = "Can't load the site (" + e.getDescription() + ").";
                 }
@@ -298,6 +313,7 @@ public class MainActivity extends AppCompatActivity {
 
             @Override
             public void onReceivedHttpError(WebView v, WebResourceRequest r, WebResourceResponse e) {
+                ev("http " + e.getStatusCode() + " main=" + r.isForMainFrame());
                 if (r.isForMainFrame() && e.getStatusCode() >= 400) {
                     loadError = "The server replied with HTTP " + e.getStatusCode() + ".";
                 }
@@ -307,6 +323,9 @@ public class MainActivity extends AppCompatActivity {
             @Override
             public void onReceivedSslError(WebView v, SslErrorHandler handler, SslError err) {
                 String host = Uri.parse(err.getUrl()).getHost();
+                ev("SSL error primary=" + err.getPrimaryError() + " untrusted=" + err.hasError(SslError.SSL_UNTRUSTED)
+                        + " idmismatch=" + err.hasError(SslError.SSL_IDMISMATCH)
+                        + " expired=" + err.hasError(SslError.SSL_EXPIRED) + " allowed=" + sslAllowed);
                 boolean ours = host != null && host.endsWith("iemop.ph");
                 String why;
                 switch (err.getPrimaryError()) {
@@ -382,11 +401,13 @@ public class MainActivity extends AppCompatActivity {
             @Override
             public void onReceivedClientCertRequest(WebView v, ClientCertRequest req) {
                 String saved = prefs.getString("certAlias", null);
+                ev("client certificate requested by " + req.getHost() + " (saved=" + (saved != null) + ")");
                 if (saved != null) {
                     useCert(req, saved);
                     return;
                 }
                 KeyChain.choosePrivateKeyAlias(MainActivity.this, alias -> {
+                    ev("certificate chosen: " + (alias == null ? "none" : "yes"));
                     if (alias == null) {
                         loadError = "No digital certificate is installed or selected on this phone."
                                 + " Install your .p12/.pfx certificate first.";
@@ -400,6 +421,7 @@ public class MainActivity extends AppCompatActivity {
 
             @Override
             public void onPageFinished(WebView v, String url) {
+                ev("page finished " + url);
                 progress.setVisibility(View.GONE);
                 v.evaluateJavascript(mpiJs, null);
                 CookieManager.getInstance().flush();
@@ -492,12 +514,14 @@ public class MainActivity extends AppCompatActivity {
             return;
         }
         sslDialogOpen = true;
+        ev("showing security warning");
         new AlertDialog.Builder(this)
                 .setTitle("Security warning")
                 .setMessage(host + " can't be verified: " + why
                         + ".\n\nOnly continue if you are on a trusted network and this is your organization's site.")
                 .setCancelable(false)
                 .setPositiveButton("Continue", (d, w) -> {
+                    ev("user tapped Continue on security warning");
                     sslDialogOpen = false;
                     sslAllowed = true;
                     handler.proceed();
@@ -515,6 +539,7 @@ public class MainActivity extends AppCompatActivity {
             try {
                 PrivateKey key = KeyChain.getPrivateKey(this, alias);
                 X509Certificate[] chain = KeyChain.getCertificateChain(this, alias);
+                ev("certificate key=" + (key != null) + " chain=" + (chain == null ? 0 : chain.length));
                 if (key != null && chain != null) {
                     req.proceed(key, chain);
                 } else {
@@ -599,7 +624,8 @@ public class MainActivity extends AppCompatActivity {
                 + "\nProgress: " + web.getProgress() + "%"
                 + (loadError.isEmpty() ? "" : "\n" + loadError);
         new Thread(() -> {
-            String msg = TrustHelper.describe(Uri.parse(BASE).getHost()) + "\n" + webInfo;
+            String msg = TrustHelper.describe(Uri.parse(BASE).getHost()) + "\n" + webInfo
+                    + "\n\nEvents:\n" + evText();
             runOnUiThread(() -> new AlertDialog.Builder(MainActivity.this)
                     .setTitle("Connection test")
                     .setMessage(msg)
