@@ -101,6 +101,24 @@ public class MainActivity extends AppCompatActivity {
     private boolean sslChecking = false;
     private final CardAdapter cardAdapter = new CardAdapter();
 
+    private final ActivityResultLauncher<Intent> certPicker = registerForActivityResult(
+            new ActivityResultContracts.StartActivityForResult(), res -> {
+                if (res.getResultCode() != RESULT_OK || res.getData() == null
+                        || res.getData().getData() == null) return;
+                try (InputStream in = getContentResolver().openInputStream(res.getData().getData());
+                     ByteArrayOutputStream bo = new ByteArrayOutputStream()) {
+                    byte[] buf = new byte[4096];
+                    int r;
+                    while (in != null && (r = in.read(buf)) > 0) bo.write(buf, 0, r);
+                    Intent i = KeyChain.createInstallIntent();
+                    i.putExtra(KeyChain.EXTRA_PKCS12, bo.toByteArray());
+                    i.putExtra(KeyChain.EXTRA_NAME, "MPI certificate");
+                    startActivity(i);
+                } catch (Exception e) {
+                    toast("Couldn't open that certificate file");
+                }
+            });
+
     private ValueCallback<Uri[]> filePathCb;
     private final ActivityResultLauncher<Intent> chooser = registerForActivityResult(
             new ActivityResultContracts.StartActivityForResult(), res -> {
@@ -370,6 +388,8 @@ public class MainActivity extends AppCompatActivity {
                 }
                 KeyChain.choosePrivateKeyAlias(MainActivity.this, alias -> {
                     if (alias == null) {
+                        loadError = "No digital certificate is installed or selected on this phone."
+                                + " Install your .p12/.pfx certificate first.";
                         req.ignore();
                         return;
                     }
@@ -515,6 +535,13 @@ public class MainActivity extends AppCompatActivity {
         findViewById(R.id.btnLogin).setOnClickListener(v -> doLogin());
         findViewById(R.id.tvWebLogin).setOnClickListener(v -> useWebLogin());
         findViewById(R.id.tvTest).setOnClickListener(v -> runTest());
+        findViewById(R.id.tvCert).setOnClickListener(v -> {
+            toast("Choose your certificate file (.p12 or .pfx)");
+            Intent i = new Intent(Intent.ACTION_OPEN_DOCUMENT);
+            i.addCategory(Intent.CATEGORY_OPENABLE);
+            i.setType("*/*");
+            certPicker.launch(i);
+        });
     }
 
     private void showLoginForm(String msg) {
@@ -669,6 +696,7 @@ public class MainActivity extends AppCompatActivity {
 
         m.add(0, 4, 3, "Home").setShowAsAction(MenuItem.SHOW_AS_ACTION_NEVER);
         m.add(0, 5, 4, "Sign out").setShowAsAction(MenuItem.SHOW_AS_ACTION_NEVER);
+        m.add(0, 6, 5, "Choose certificate again").setShowAsAction(MenuItem.SHOW_AS_ACTION_NEVER);
         return true;
     }
 
@@ -701,6 +729,11 @@ public class MainActivity extends AppCompatActivity {
                 return true;
             case 5:
                 signOut();
+                return true;
+            case 6:
+                prefs.edit().remove("certAlias").apply();
+                toast("You'll be asked for your certificate again");
+                web.loadUrl(BASE);
                 return true;
             default:
                 return super.onOptionsItemSelected(item);

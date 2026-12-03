@@ -250,6 +250,15 @@
                             android:textColor="#1565C0" />
 
                         <TextView
+                            android:id="@+id/tvCert"
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:gravity="center"
+                            android:padding="8dp"
+                            android:text="Install my digital certificate (.p12 / .pfx)"
+                            android:textColor="#1565C0" />
+
+                        <TextView
                             android:layout_width="match_parent"
                             android:layout_height="wrap_content"
                             android:layout_marginTop="8dp"
