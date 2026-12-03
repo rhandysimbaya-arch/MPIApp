@@ -1,59 +1,31 @@
 package com.rb.mpiapp;
 
-import android.app.DownloadManager;
 import android.content.Intent;
 import android.content.SharedPreferences;
-import android.graphics.Bitmap;
 import android.graphics.Color;
 import android.graphics.drawable.Drawable;
-import android.graphics.drawable.GradientDrawable;
 import android.net.Uri;
-import android.net.http.SslError;
 import android.os.Bundle;
-import android.os.Environment;
 import android.os.Handler;
 import android.os.Looper;
-import android.os.Message;
 import android.security.KeyChain;
-import android.text.Editable;
-import android.text.TextWatcher;
 import android.view.Menu;
 import android.view.MenuItem;
 import android.view.View;
-import android.view.ViewGroup;
-import android.view.inputmethod.InputMethodManager;
-import android.webkit.ClientCertRequest;
-import android.webkit.CookieManager;
-import android.webkit.SslErrorHandler;
-import android.webkit.URLUtil;
 import android.webkit.ValueCallback;
 import android.webkit.WebChromeClient;
-import android.webkit.WebResourceError;
-import android.webkit.WebResourceRequest;
-import android.webkit.WebResourceResponse;
-import android.webkit.WebSettings;
-import android.webkit.WebStorage;
 import android.webkit.WebView;
-import android.webkit.WebViewClient;
-import android.widget.EditText;
 import android.widget.FrameLayout;
-import android.widget.LinearLayout;
 import android.widget.ProgressBar;
-import android.widget.TextView;
 import android.widget.Toast;
 
 import androidx.activity.OnBackPressedCallback;
 import androidx.activity.result.ActivityResultLauncher;
 import androidx.activity.result.contract.ActivityResultContracts;
-import androidx.appcompat.app.AlertDialog;
 import androidx.appcompat.app.AppCompatActivity;
 import androidx.appcompat.widget.Toolbar;
 import androidx.core.content.ContextCompat;
 import androidx.core.graphics.drawable.DrawableCompat;
-import androidx.recyclerview.widget.LinearLayoutManager;
-import androidx.recyclerview.widget.RecyclerView;
-
-import com.google.android.material.button.MaterialButton;
 
 import org.json.JSONArray;
 import org.json.JSONObject;
@@ -62,49 +34,45 @@ import org.json.JSONTokener;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
-import java.security.PrivateKey;
-import java.security.cert.X509Certificate;
 import java.util.ArrayList;
 import java.util.Date;
 import java.util.List;
 import java.util.Locale;
 
-public class MainActivity extends AppCompatActivity implements SiteBridge {
-
-    private static final String BASE = "https://mpiuip.iemop.ph/mpi/logon.do";
-    private static final int BLUE = 0xFF0F4271;
+/**
+ * The app's one screen. It only ties the parts together:
+ * <ul>
+ * <li>Login: {@link SignInFlow} decides, {@link LoginPanel} shows the login card.</li>
+ * <li>Website: {@link SiteWeb} (the MPI site, its windows, certificates).</li>
+ * <li>Navigation: {@link LmpFetcher} walks the site's menus and filters to read DIPC LMPs.</li>
+ * <li>Data: {@link LmpParser}, {@link LmpSettings}, {@link PriceAlerts}.</li>
+ * <li>Screens: {@link LmpScreen}, {@link CardsPanel}, {@link NodePicker}; alarms in {@link MonitorService}.</li>
+ * </ul>
+ */
+public class MainActivity extends AppCompatActivity implements SignInFlow.Host {
 
     private enum Screen { WEB, CARDS, LMP }
 
-    private enum Phase { CHECK, NEED_LOGIN, LOGGING_IN, WEB_LOGIN, READY }
-
-
     private final Handler h = new Handler(Looper.getMainLooper());
+    private SharedPreferences prefs;
+    private String mpiJs = "";
 
     private Toolbar toolbar;
     private WebView web;
     private FrameLayout webHost;
-    private LmpScreen lmpScreen;
-    private final List<LmpScreen.Interval> lmpRows = new ArrayList<>();
     private ProgressBar progress;
-    private LinearLayout cardsPanel, loginForm;
-    private TextView tvLoginError, tvChecking, cardInfo;
-    private View loginOverlay, loginSpinner;
-    private EditText inUser, inPass, cardSearch;
-    private ProgressBar readyBar;
-    private TextView tvReady, tvReadyPct, tvReadyHint;
-    private boolean siteReady = false;
-    private View btnLogin;
-    private int readyAnim = 0;
-    private boolean stuckReload = false;
-    private RecyclerView cardList;
 
-    private SharedPreferences prefs;
-    private String mpiJs = "";
+    private SiteWeb site;
+    private SignInFlow signIn;
+    private LoginPanel panel;
+    private LmpScreen lmpScreen;
+    private CardsPanel cards;
     private Screen screen = Screen.WEB;
-    private Phase phase = Phase.CHECK;
-    private long phaseStart = System.currentTimeMillis();
-    private final java.util.ArrayList<String> events = new java.util.ArrayList<>();
+    private final List<LmpScreen.Interval> lmpRows = new ArrayList<>();
+
+    // ------------------------------------------------------------------ event log
+
+    private final ArrayList<String> events = new ArrayList<>();
 
     private synchronized void ev(String msg) {
         events.add(new java.text.SimpleDateFormat("HH:mm:ss", Locale.getDefault()).format(new Date()) + " " + msg);
@@ -116,7 +84,8 @@ public class MainActivity extends AppCompatActivity implements SiteBridge {
         for (String e : events) sb.append(e).append("\n");
         return sb.toString();
     }
-    private final CardAdapter cardAdapter = new CardAdapter();
+
+    // ------------------------------------------------------------------ pickers
 
     private final ActivityResultLauncher<Intent> certPicker = registerForActivityResult(
             new ActivityResultContracts.StartActivityForResult(), res -> {
@@ -150,6 +119,8 @@ public class MainActivity extends AppCompatActivity implements SiteBridge {
 
     // ------------------------------------------------------------------ lifecycle
 
+    // ------------------------------------------------------------------ lifecycle
+
     @Override
     protected void onCreate(Bundle b) {
         super.onCreate(b);
@@ -160,7 +131,9 @@ public class MainActivity extends AppCompatActivity implements SiteBridge {
         toolbar = findViewById(R.id.toolbar);
         web = findViewById(R.id.web);
         webHost = findViewById(R.id.webHost);
+        progress = findViewById(R.id.progress);
         applyKeepOn();
+
         lmpScreen = new LmpScreen(this, new LmpScreen.Actions() {
             public void refresh() { openLmp(); }
             public void older() { }
@@ -169,34 +142,12 @@ public class MainActivity extends AppCompatActivity implements SiteBridge {
         });
         lmpScreen.setVisibility(View.GONE);
         webHost.addView(lmpScreen, new FrameLayout.LayoutParams(-1, -1));
-        progress = findViewById(R.id.progress);
-        cardsPanel = findViewById(R.id.cardsPanel);
-        loginForm = findViewById(R.id.loginForm);
-        tvLoginError = findViewById(R.id.tvLoginError);
-        tvChecking = findViewById(R.id.tvChecking);
-        loginOverlay = findViewById(R.id.loginOverlay);
-        loginSpinner = findViewById(R.id.loginSpinner);
-        inUser = findViewById(R.id.inUser);
-        inPass = findViewById(R.id.inPass);
-        cardSearch = findViewById(R.id.cardSearch);
-        readyBar = findViewById(R.id.readyBar);
-        tvReady = findViewById(R.id.tvReady);
-        tvReadyPct = findViewById(R.id.tvReadyPct);
-        tvReadyHint = findViewById(R.id.tvReadyHint);
-        tvReadyHint.setOnClickListener(v -> {
-            if (!stuckReload || siteReady) return;
-            boolean waitingOnSession = lastInstAction > System.currentTimeMillis();
-            lastInstAction = 0;
-            reloadSignIn("user tapped reload", waitingOnSession);
-        });
-        cardInfo = findViewById(R.id.cardInfo);
-        cardList = findViewById(R.id.cardList);
 
         setSupportActionBar(toolbar);
         toolbar.setNavigationIcon(tinted(R.drawable.ic_arrow_back, Color.WHITE));
         toolbar.setNavigationOnClickListener(v -> goBack());
-        android.graphics.drawable.Drawable mark = androidx.core.content.ContextCompat.getDrawable(this, R.drawable.iemop_mark_white);
-        if (mark != null) {
+        Drawable mark = androidx.core.content.ContextCompat.getDrawable(this, R.drawable.iemop_mark_white);
+        if (mark instanceof android.graphics.drawable.BitmapDrawable) {
             android.graphics.Bitmap bm = ((android.graphics.drawable.BitmapDrawable) mark).getBitmap();
             int px = dp(28);
             toolbar.setLogo(new android.graphics.drawable.BitmapDrawable(getResources(),
@@ -204,17 +155,18 @@ public class MainActivity extends AppCompatActivity implements SiteBridge {
         }
 
         site = new SiteWeb(this, siteHost, h, prefs, web, webHost);
-        setupCards();
-        setupLogin();
+        cards = new CardsPanel(this, this);
+        panel = new LoginPanel(this, prefs.getString("user", ""), loginActions);
+        signIn = new SignInFlow(this);
 
         getOnBackPressedDispatcher().addCallback(this, new OnBackPressedCallback(true) {
             @Override
             public void handleOnBackPressed() {
-                if (loginOverlay.getVisibility() == View.VISIBLE) {
+                if (panel.visible()) {
                     finish();
                 } else if (screen == Screen.LMP) {
                     moveTaskToBack(true);
-                } else if (screen == Screen.CARDS || (phase == Phase.READY && prefs.getBoolean("autoLmp", true) && !webMode())) {
+                } else if (screen == Screen.CARDS || (signIn.ready() && prefs.getBoolean("autoLmp", true) && !webMode())) {
                     show(screen == Screen.CARDS ? Screen.WEB : Screen.LMP);
                 } else if (cur().canGoBack()) {
                     cur().goBack();
@@ -224,160 +176,90 @@ public class MainActivity extends AppCompatActivity implements SiteBridge {
             }
         });
 
-        phase = Phase.CHECK;
-        phaseStart = System.currentTimeMillis();
         show(Screen.WEB);
-        web.loadUrl(BASE);
-        h.postDelayed(monitor, 4000);
-        schedulePoll(1200);
+        signIn.start();
     }
 
     @Override
     protected void onDestroy() {
         MonitorService.stop(this);
         h.removeCallbacksAndMessages(null);
-        h.removeCallbacks(monitor);
+        if (signIn != null) signIn.stop();
         if (site != null) site.destroy();
         super.onDestroy();
     }
 
-    // ------------------------------------------------------------------ helpers
+    // ------------------------------------------------------------------ login (see SignInFlow / LoginPanel)
 
-    private int lastProg = -1, stallTicks = 0, stallRetries = 0, instTries = 0;
-    private final Runnable monitor = new Runnable() {
-        @Override
-        public void run() {
-            try {
-                if (site.hasPopups() || phase == Phase.READY) {
-                    h.postDelayed(this, 4000);
-                    return;
-                }
-                WebView w = cur();
-                int p = w.getProgress();
-                if (p >= 100) {
-                    stallRetries = 0;
-                    stallTicks = 0;
-                } else if (p == lastProg) {
-                    stallTicks++;
-                } else {
-                    stallTicks = 0;
-                }
-                lastProg = p;
-                if (stallTicks >= 2 && p < 100 && !site.committed) {
-                    stallTicks = 0;
-                    if (stallRetries < 8) {
-                        stallRetries++;
-                        ev("stalled at " + p + "% - restarting load (" + stallRetries + ")");
-                        w.stopLoading();
-                        String u = w.getUrl();
-                        if (w == web && (u == null || u.equals("about:blank") || u.contains("logon"))) {
-                            w.loadUrl(BASE);
-                        } else {
-                            w.reload();
-                        }
-                    }
-                }
-            } catch (Exception ignored) {
-            }
-            h.postDelayed(this, 4000);
+    private final LoginPanel.Actions loginActions = new LoginPanel.Actions() {
+        public void login(String user, String pass) {
+            prefs.edit().putString("user", user).apply();
+            signIn.login(user, pass);
+        }
+
+        public void webLogin() {
+            signIn.useWebLogin();
+        }
+
+        public void test() {
+            Diagnostics.run(MainActivity.this, site, evText());
+        }
+
+        public void installCertificate() {
+            toast("Choose your certificate file (.p12 or .pfx)");
+            Intent i = new Intent(Intent.ACTION_OPEN_DOCUMENT);
+            i.addCategory(Intent.CATEGORY_OPENABLE);
+            i.setType("*/*");
+            certPicker.launch(i);
+        }
+
+        public boolean keepScreenOn() {
+            return prefs.getBoolean("keepOn", false);
+        }
+
+        public void toggleKeepScreenOn() {
+            setKeepOn(!prefs.getBoolean("keepOn", false));
+        }
+
+        public void reloadTapped() {
+            signIn.reloadTapped();
         }
     };
 
-    /** The site refuses to start when it thinks an old session is still open. Clear it. */
-    private void checkInstance(final WebView v) {
-        if (v != cur()) return;
-        js("__mpi.state()", o -> {
-            if (o == null || !o.optBoolean("inst")) return;
-            long now = System.currentTimeMillis();
-            if (now - lastInstAction < 3000) return;
-            lastInstAction = now;
-            handleInstance();
-        });
-    }
-
-    private void resetSession() {
-        ev("clearing the stuck session and reloading");
-        instTries = 0;
-        lastInstAction = System.currentTimeMillis();
-        phaseStart = System.currentTimeMillis();
-        closeAllPopups();
-        web.stopLoading();
-        web.clearHistory();
-        CookieManager.getInstance().removeAllCookies(ok -> {
-            WebStorage.getInstance().deleteAllData();
-            web.clearCache(true);
-            web.loadUrl("about:blank");
-            h.postDelayed(() -> web.loadUrl(BASE), 400);
-        });
-    }
-
-    /** The window the user is looking at: the newest pop-up, or the main view. */
-    private WebView cur() {
-        return site.cur();
-    }
-
-    private void closeAllPopups() {
-        site.closeAllPopups();
-    }
-
-    private int dp(int v) {
-        return Math.round(v * getResources().getDisplayMetrics().density);
-    }
-
-    private Drawable tinted(int res, int color) {
-        Drawable d = ContextCompat.getDrawable(this, res);
-        if (d == null) return null;
-        d = DrawableCompat.wrap(d.mutate());
-        DrawableCompat.setTint(d, color);
-        return d;
-    }
-
-    private void toast(String s) {
-        Toast.makeText(this, s, Toast.LENGTH_SHORT).show();
-    }
-
-    private String loadAsset(String name) {
-        try (InputStream in = getAssets().open(name);
-             ByteArrayOutputStream bo = new ByteArrayOutputStream()) {
-            byte[] buf = new byte[4096];
-            int r;
-            while ((r = in.read(buf)) > 0) bo.write(buf, 0, r);
-            return bo.toString("UTF-8");
-        } catch (IOException e) {
-            return "";
-        }
-    }
-
-    private void hideKeyboard() {
-        InputMethodManager imm = (InputMethodManager) getSystemService(INPUT_METHOD_SERVICE);
-        View v = getCurrentFocus();
-        if (imm != null && v != null) imm.hideSoftInputFromWindow(v.getWindowToken(), 0);
-    }
-
-    private void goBack() {
-        if (screen == Screen.CARDS) show(Screen.WEB);
-        else if (cur().canGoBack()) cur().goBack();
-    }
-
-    /** Runs a JS expression from mpi.js and hands back the parsed JSON (or null). */
     @Override
-    public void js(String expr, SiteBridge.Cb cb) {
-        String code = "(function(){try{return " + expr
-                + "}catch(e){return JSON.stringify({jsError:String(e)})}})()";
-        cur().evaluateJavascript(code, raw -> {
-            JSONObject o = null;
-            try {
-                Object v = new JSONTokener(raw == null ? "null" : raw).nextValue();
-                if (v instanceof String) o = new JSONObject((String) v);
-            } catch (Exception ignored) {
-            }
-            if (cb != null) cb.on(o);
-        });
+    public SiteWeb site() {
+        return site;
+    }
+
+    @Override
+    public LoginPanel panel() {
+        return panel;
+    }
+
+    @Override
+    public void onSignedIn(boolean first) {
+        syncMonitor();
+        if (first && prefs.getBoolean("autoLmp", true)) {
+            ev("auto-opening DIPC LMPs");
+            show(homeScreen());
+            lmpScreen.showLoading("Signed in. Opening DIPC LMPs...");
+            // give the site's main page a moment to build its menus
+            h.postDelayed(() -> { if (signIn.ready()) openLmp(); }, 2000);
+        }
+        if (screen != Screen.LMP) show(Screen.WEB);
+    }
+
+    @Override
+    public void onSignedOut() {
+        MonitorService.stop(this);
+    }
+
+    @Override
+    public void showWebsite() {
+        show(Screen.WEB);
     }
 
     // ------------------------------------------------------------------ website (see SiteWeb)
-
-    private SiteWeb site;
 
     private final SiteWeb.Host siteHost = new SiteWeb.Host() {
         public void log(String msg) {
@@ -398,13 +280,12 @@ public class MainActivity extends AppCompatActivity implements SiteBridge {
         }
 
         public void onPageFinished(WebView v) {
-            h.postDelayed(() -> checkInstance(v), 700);
-            if (phase == Phase.READY) h.postDelayed(MainActivity.this::checkSession, 900);
+            signIn.onPageFinished(v);
         }
 
         public void onWindowsChanged(boolean opened) {
             show(screen);
-            if (opened && phase != Phase.READY) schedulePoll(1000);
+            if (opened) signIn.onWindowOpened();
         }
 
         public void onTitle(String title) {
@@ -426,389 +307,13 @@ public class MainActivity extends AppCompatActivity implements SiteBridge {
         }
 
         public void onCertificateChosen() {
-            phaseStart = System.currentTimeMillis();
+            signIn.restartClock();
         }
     };
 
-    // ------------------------------------------------------------------ sign-in flow
-
-    private void setupLogin() {
-        inUser.setText(prefs.getString("user", ""));
-        btnLogin = findViewById(R.id.btnLogin);
-        btnLogin.setOnClickListener(v -> doLogin());
-        findViewById(R.id.tvWebLogin).setOnClickListener(v -> useWebLogin());
-        findViewById(R.id.btnGear).setOnClickListener(v -> {
-            android.content.Context th = new androidx.appcompat.view.ContextThemeWrapper(this, R.style.ThemeOverlay_Mpi_Popup);
-            androidx.appcompat.widget.PopupMenu pm = new androidx.appcompat.widget.PopupMenu(th, v, android.view.Gravity.END);
-            int navy = 0xFF0F4271;
-            pm.getMenu().add(0, 1, 0, "Use website login instead").setIcon(tinted(R.drawable.ic_web, navy));
-            pm.getMenu().add(0, 2, 1, "Test connection").setIcon(tinted(R.drawable.ic_wifi, navy));
-            pm.getMenu().add(0, 3, 2, "Install my digital certificate").setIcon(tinted(R.drawable.ic_key, navy));
-            pm.getMenu().add(0, 4, 3, "Keep screen on").setIcon(tinted(R.drawable.ic_screen_on, navy))
-                    .setCheckable(true).setChecked(prefs.getBoolean("keepOn", false));
-            showMenuIcons(pm.getMenu());
-            try {
-                pm.getClass().getMethod("setForceShowIcon", boolean.class).invoke(pm, true);
-            } catch (Exception ignored) {
-            }
-            pm.setOnMenuItemClickListener(it -> {
-                int id = it.getItemId();
-                if (id == 4) {
-                    setKeepOn(!prefs.getBoolean("keepOn", false));
-                    return true;
-                }
-                findViewById(id == 1 ? R.id.tvWebLogin : id == 2 ? R.id.tvTest : R.id.tvCert).performClick();
-                return true;
-            });
-            pm.show();
-        });
-        findViewById(R.id.tvTest).setOnClickListener(v -> runTest());
-        findViewById(R.id.tvCert).setOnClickListener(v -> {
-            toast("Choose your certificate file (.p12 or .pfx)");
-            Intent i = new Intent(Intent.ACTION_OPEN_DOCUMENT);
-            i.addCategory(Intent.CATEGORY_OPENABLE);
-            i.setType("*/*");
-            certPicker.launch(i);
-        });
-    }
-
-    private void showLoginForm(String msg) {
-        if (phase == Phase.READY) MonitorService.stop(this);
-        final boolean wasLoggingIn = phase == Phase.LOGGING_IN;
-        if (phase != Phase.NEED_LOGIN) {
-            readyAnim = 0;
-            setReadiness(false, Math.min(cur().getProgress(), 85), "Connecting to MPI...",
-                    "Please wait. Sign-in unlocks when the site is ready.");
-        }
-        phase = Phase.NEED_LOGIN;
-        schedulePoll(300);
-        loginOverlay.setVisibility(View.VISIBLE);
-        loginSpinner.setVisibility(View.GONE);
-        tvChecking.setVisibility(View.GONE);
-        loginForm.setVisibility(View.VISIBLE);
-        // No red notes under the password field. Real sign-in problems show briefly as a toast.
-        tvLoginError.setVisibility(View.GONE);
-        if (msg != null && !msg.isEmpty()) {
-            ev("login note: " + msg);
-            if (wasLoggingIn) toast(msg);
-        }
-    }
-
-    private void showChecking(String text) {
-        loginOverlay.setVisibility(View.VISIBLE);
-        loginSpinner.setVisibility(View.VISIBLE);
-        tvChecking.setText(text);
-        tvChecking.setVisibility(View.VISIBLE);
-        loginForm.setVisibility(View.GONE);
-    }
-
-    private int signPct = 0;
-
-    /** Login stays on screen, locked, with a bar that only moves forward while the site signs in. */
-    private void showSigningIn() {
-        int prog = cur().getProgress();
-        long secs = (System.currentTimeMillis() - phaseStart) / 1000;
-        signPct = Math.min(95, Math.max(signPct + 2, Math.max(signPct, prog * 95 / 100)));
-        setReadiness(false, signPct, "Signing in...",
-                secs > 20 ? "Still signing in. The MPI site is slow to respond."
-                        : "Verifying your username and password with MPI. The page may reload \u2014 that's normal.");
-        tvReadyPct.setText(signPct + "%");
-    }
-
-    private void doLogin() {
-        if (!siteReady) {
-            toast("Please wait \u2014 the site isn't ready for sign-in yet");
-            return;
-        }
-        String u = inUser.getText() == null ? "" : inUser.getText().toString().trim();
-        String p = inPass.getText() == null ? "" : inPass.getText().toString();
-        if (u.isEmpty() || p.isEmpty()) {
-            showLoginForm("Enter your username and password.");
-            return;
-        }
-        hideKeyboard();
-        prefs.edit().putString("user", u).apply();
-        phase = Phase.LOGGING_IN;
-        signPct = 5;
-        showSigningIn();
-        phaseStart = System.currentTimeMillis();
-        cur().evaluateJavascript(mpiJs, null);
-        js("__mpi.login(" + JSONObject.quote(u) + "," + JSONObject.quote(p) + ")", o -> {
-            if (o == null || !o.optBoolean("ok")) {
-                showLoginForm(site.loadError.isEmpty()
-                        ? "The sign-in page isn't ready (nothing loaded). Tap Login to retry, or use website login to see what the site shows."
-                        : site.loadError + " Use website login to pick your certificate.");
-                String cu = cur().getUrl();
-                if (!site.hasPopups() && (cu == null || cu.equals("about:blank"))) web.loadUrl(BASE);
-                return;
-            }
-            phaseStart = System.currentTimeMillis();
-            schedulePoll(1000);
-        });
-    }
-
-    /** Reports exactly what happens when this phone tries to reach the site. */
-    private void runTest() {
-        toast("Testing connection...");
-        final String webInfo = "App page: " + (cur().getUrl() == null ? "(nothing loaded)" : cur().getUrl())
-                + "\nWindows open: " + site.windowCount()
-                + "\nProgress: " + cur().getProgress() + "%"
-                + (site.loadError.isEmpty() ? "" : "\n" + site.loadError);
-        new Thread(() -> {
-            String msg = TrustHelper.describe(Uri.parse(BASE).getHost()) + "\n" + webInfo
-                    + "\n\nEvents:\n" + evText();
-            runOnUiThread(() -> {
-                final String dump = "(function(){try{var d=document;var o=[];"
-                        + "o.push('title: '+d.title);o.push('url: '+location.href);o.push('window.name: '+window.name);"
-                        + "o.push('opener: '+(window.opener?'yes':'no'));"
-                        + "o.push('inputs: '+d.querySelectorAll('input').length+' forms: '+d.forms.length+' iframes: '+d.querySelectorAll('iframe,frame').length);"
-                        + "var t=(d.body?d.body.innerText:'').replace(/\\s+/g,' ').trim();o.push('text('+t.length+'): '+t.substring(0,500));"
-                        + "var h=(d.documentElement?d.documentElement.outerHTML:'').replace(/\\s+/g,' ');o.push('html('+h.length+'): '+h.substring(0,900));"
-                        + "return o.join('\\n');}catch(e){return 'dump error '+e;}})()";
-                cur().evaluateJavascript(dump, raw -> {
-                    String pg = "";
-                    try {
-                        pg = (String) new org.json.JSONTokener(raw).nextValue();
-                    } catch (Exception e) {
-                        pg = String.valueOf(raw);
-                    }
-                    new com.google.android.material.dialog.MaterialAlertDialogBuilder(MainActivity.this)
-                            .setTitle("Connection test")
-                            .setMessage(msg + "\n\nPage content:\n" + pg)
-                            .setPositiveButton("OK", null)
-                            .show();
-                });
-            });
-        }).start();
-    }
-
-    private void useWebLogin() {
-        phase = Phase.WEB_LOGIN;
-        phaseStart = System.currentTimeMillis();
-        loginOverlay.setVisibility(View.GONE);
-        show(Screen.WEB);
-        schedulePoll(1000);
-    }
-
-    /** Login screen readiness: fields unlock only when the site's sign-in form is there. */
-    private void setReadiness(boolean ready, int pct, String title, String hint) {
-        siteReady = ready;
-        if (readyBar == null) return;
-        pct = Math.max(0, Math.min(100, pct));
-        readyBar.setProgress(pct);
-        int col = ready ? Color.parseColor("#2E7D32") : Color.parseColor("#0F4271");
-        readyBar.setProgressTintList(android.content.res.ColorStateList.valueOf(col));
-        tvReady.setText(title);
-        tvReady.setTextColor(ready ? col : Color.parseColor("#212121"));
-        tvReadyPct.setText(ready ? "\u2713 Ready" : pct + "%");
-        tvReadyPct.setTextColor(ready ? col : Color.parseColor("#757575"));
-        tvReadyHint.setText(hint);
-        tvReadyHint.setTextColor(!ready && hint.contains("Tap here") ? Color.parseColor("#C62828") : Color.parseColor("#757575"));
-        inUser.setEnabled(ready);
-        inPass.setEnabled(ready);
-        btnLogin.setEnabled(ready);
-        btnLogin.setAlpha(ready ? 1f : 0.45f);
-        inUser.setAlpha(ready ? 1f : 0.6f);
-        inPass.setAlpha(ready ? 1f : 0.6f);
-    }
-
-    private int autoReloads = 0;
-    private long lastInstAction = 0;
-    private int instResets = 0;
-
-    /** "Another instance" page: tap the site's Logoff twice, then wipe the old session and start fresh. */
-    private void handleInstance() {
-        instTries++;
-        if (instTries <= 2) {
-            ev("site says another session is open - tapping Logoff (" + instTries + ")");
-            js("__mpi.logoff()", r -> {
-                if (r == null || !r.optBoolean("ok")) {
-                    ev("Logoff link not found");
-                    resetSession();
-                }
-            });
-        } else if (instResets < 3) {
-            instResets++;
-            resetSession();
-        } else {
-            setReadiness(false, 90, "The site still sees another MPI session",
-                    "Sign out of MPI on your computer or other device, then tap here to try again.");
-            stuckReload = true;
-            instResets = 0;
-            instTries = 0;
-            lastInstAction = System.currentTimeMillis() + 60000; // wait for the user
-        }
-    }
-
-    /** Restarts the sign-in page. deep = also clear the site's cookies, storage and cache. */
-    private void reloadSignIn(String why, boolean deep) {
-        ev("reloading sign-in page: " + why + (deep ? " (clearing old session data)" : ""));
-        stuckReload = false;
-        readyAnim = 0;
-        phaseStart = System.currentTimeMillis();
-        closeAllPopups();
-        web.stopLoading();
-        setReadiness(false, 0, "Loading the sign-in page...",
-                deep ? "Clearing old session data and starting fresh..." : "The site was stuck. Reloading it for you...");
-        if (deep) {
-            CookieManager.getInstance().removeAllCookies(ok -> {
-                WebStorage.getInstance().deleteAllData();
-                web.clearCache(true);
-                web.loadUrl("about:blank");
-                h.postDelayed(() -> web.loadUrl(BASE), 400);
-            });
-        } else {
-            web.loadUrl(BASE);
-        }
-    }
-
-    /** Works out how far along the site is and updates the bar. */
-    private void updateReadiness(JSONObject o) {
-        boolean login = o != null && o.optBoolean("login");
-        boolean inst = o != null && o.optBoolean("inst");
-        int prog = cur().getProgress();
-        long secs = (System.currentTimeMillis() - phaseStart) / 1000;
-        if (login) {
-            if (!siteReady) ev("sign-in form ready");
-            setReadiness(true, 100, "Ready \u2014 you can sign in now",
-                    "Enter your MPI username and password, then tap Login.");
-        } else if (inst && lastInstAction > System.currentTimeMillis()) {
-            // gave up for now: ask the user to close the other session
-            setReadiness(false, 90, "The site still sees another MPI session",
-                    "Sign out of MPI on your computer or other device, then tap here to try again.");
-        } else if (inst) {
-            setReadiness(false, 60 + Math.min(30, instTries * 10), "Clearing your previous session...",
-                    "The site still had an old session open. This takes a few seconds.");
-            long now = System.currentTimeMillis();
-            if (now - lastInstAction > 6000) {
-                lastInstAction = now;
-                handleInstance();
-            }
-        } else if (prog < 100) {
-            readyAnim = Math.min(readyAnim + 1, 80);
-            int shown = Math.max(prog * 90 / 100, readyAnim);
-            setReadiness(false, shown, "Loading the sign-in page...",
-                    secs > 25 ? "The site is slow to respond (page at " + prog + "%). Tap here to reload it."
-                            : "Checking the security certificate and loading the sign-in page.");
-        } else {
-            setReadiness(false, 92, "Waiting for the sign-in form...",
-                    secs > 25 ? "The page loaded but the sign-in form hasn't appeared. Tap here to reload it."
-                            : "Almost there. Sign-in unlocks in a moment.");
-        }
-        stuckReload = (!login && !inst && secs > 25) || (inst && lastInstAction > System.currentTimeMillis());
-        if (login) {
-            autoReloads = 0;
-            instTries = 0;
-            instResets = 0;
-        }
-        // Self-repair: reload twice, then start completely fresh once. After that, leave it to the user.
-        // never while the security warning is open or the certificate picker is showing
-        if (!login && !inst && secs > 35 && phase == Phase.NEED_LOGIN && autoReloads < 3 && !site.sslDialogOpen && !site.sslChecking && !site.certPicking && hasWindowFocus()) {
-            autoReloads++;
-            reloadSignIn("not ready after " + secs + "s (auto " + autoReloads + "/3)", autoReloads == 3);
-        }
-    }
-
-    private final Runnable pollTask = this::pollState;
-
-    /** One polling loop only: re-posting replaces any pending check. */
-    private void schedulePoll(long ms) {
-        h.removeCallbacks(pollTask);
-        h.postDelayed(pollTask, ms);
-    }
-
-    private void pollState() {
-        if (phase == Phase.READY) return;
-        // The site may never report "finished" (a slow resource), so inject our script every time.
-        cur().evaluateJavascript(mpiJs, null);
-        js("__mpi.state()", o -> {
-            boolean app = o != null && o.optBoolean("app");
-            boolean login = o != null && o.optBoolean("login");
-            String err = o == null ? "" : o.optString("err", "");
-            long elapsed = System.currentTimeMillis() - phaseStart;
-            if (phase == Phase.CHECK) {
-                if (app) enterReady();
-                else {
-                    if (elapsed > 2500 || login) {
-                        showLoginForm(site.loadError.isEmpty() ? null : site.loadError + " Tap Test connection for details.");
-                    }
-                    updateReadiness(o);
-                }
-            } else if (phase == Phase.LOGGING_IN) {
-                // The site posts the form by reloading the sign-in page, so a reload is expected.
-                // Only call it a failure when the sign-in form is back, fully loaded, with an error.
-                boolean settled = login && cur().getProgress() >= 100;
-                if (app) {
-                    enterReady();
-                } else if (settled && !err.isEmpty() && elapsed > 4000) {
-                    inPass.setText("");
-                    showLoginForm(err);
-                } else if (elapsed > 45000) {
-                    inPass.setText("");
-                    showLoginForm("Sign-in did not complete. Please sign in again.");
-                    reloadSignIn("sign-in took too long", false);
-                } else {
-                    showSigningIn();
-                }
-            } else if (phase == Phase.WEB_LOGIN || phase == Phase.NEED_LOGIN) {
-                if (phase == Phase.NEED_LOGIN) updateReadiness(o);
-                // Keep watching even while our login screen is up: the site may sign in by
-                // certificate on its own and open the main page in a new window.
-                if (app) {
-                    ev("main page detected - showing it");
-                    enterReady();
-                }
-            }
-            if (phase != Phase.READY) schedulePoll(1500);
-        });
-    }
-
-    /** If the session expires, bring our own login screen back. */
-    private void checkSession() {
-        if (phase != Phase.READY) return;
-        js("__mpi.state()", o -> {
-            if (phase == Phase.READY && o != null && o.optBoolean("login")) {
-                showLoginForm("Your session ended. Please sign in again.");
-            }
-        });
-    }
-
-    private void enterReady() {
-        boolean wasReady = phase == Phase.READY;
-        phase = Phase.READY;
-        syncMonitor();
-        if (!wasReady && prefs.getBoolean("autoLmp", true)) {
-            ev("auto-opening DIPC LMPs");
-            show(homeScreen());
-            lmpScreen.showLoading("Signed in. Opening DIPC LMPs...");
-            // give the site's main page a moment to build its menus
-            h.postDelayed(() -> { if (phase == Phase.READY) openLmp(); }, 2000);
-        }
-        inPass.setText("");
-        loginOverlay.setVisibility(View.GONE);
-        if (screen != Screen.LMP) show(Screen.WEB);
-    }
-
-    private void signOut() {
-        showChecking("Signing out...");
-        js("__mpi.logoff()", o -> {
-            ev("site logoff " + (o != null && o.optBoolean("ok") ? "clicked" : "not found"));
-            h.postDelayed(this::finishSignOut, 2000);
-        });
-    }
-
-    private void finishSignOut() {
-        MonitorService.stop(this);
-        CookieManager.getInstance().removeAllCookies(null);
-        CookieManager.getInstance().flush();
-        WebStorage.getInstance().deleteAllData();
-        showChecking("Signing out...");
-        phase = Phase.CHECK;
-        phaseStart = System.currentTimeMillis();
-        closeAllPopups();
-        web.loadUrl("about:blank");
-        h.postDelayed(() -> web.loadUrl(BASE), 300);
-        schedulePoll(1800);
+    /** The window the user is looking at: the newest pop-up, or the main view. */
+    private WebView cur() {
+        return site.cur();
     }
 
     // ------------------------------------------------------------------ toolbar
@@ -846,13 +351,13 @@ public class MainActivity extends AppCompatActivity implements SiteBridge {
         m.add(0, 4, 8, "Website home (Status)").setIcon(tinted(R.drawable.ic_home, navy)).setShowAsAction(MenuItem.SHOW_AS_ACTION_NEVER);
         m.add(0, 11, 9, "Show site menu items").setIcon(tinted(R.drawable.ic_list, navy)).setShowAsAction(MenuItem.SHOW_AS_ACTION_NEVER);
         m.add(0, 6, 10, "Choose certificate again").setIcon(tinted(R.drawable.ic_key, navy)).setShowAsAction(MenuItem.SHOW_AS_ACTION_NEVER);
-        showMenuIcons(m);
+        Ui.showMenuIcons(m);
         return true;
     }
 
     /** Runs the background monitor only while signed in with an alert switched on. */
     private void syncMonitor() {
-        if (phase == Phase.READY && PriceAlerts.anyOn(this)) {
+        if (signIn.ready() && PriceAlerts.anyOn(this)) {
             MonitorService.start(this, PriceAlerts.summary(this, priceNode()));
         } else {
             MonitorService.stop(this);
@@ -868,16 +373,6 @@ public class MainActivity extends AppCompatActivity implements SiteBridge {
     private void applyKeepOn() {
         if (prefs.getBoolean("keepOn", false)) getWindow().addFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         else getWindow().clearFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
-    }
-
-    /** Overflow and popup menus hide icons by default; turn them on. */
-    private static void showMenuIcons(Menu m) {
-        try {
-            java.lang.reflect.Method mt = m.getClass().getDeclaredMethod("setOptionalIconsVisible", boolean.class);
-            mt.setAccessible(true);
-            mt.invoke(m, true);
-        } catch (Exception ignored) {
-        }
     }
 
     @Override
@@ -908,7 +403,7 @@ public class MainActivity extends AppCompatActivity implements SiteBridge {
                 return true;
             case 4:
                 show(Screen.WEB);
-                if (!site.hasPopups()) web.loadUrl(BASE);
+                if (!site.hasPopups()) web.loadUrl(SignInFlow.BASE);
                 else goPath(new String[]{"Status"});
                 return true;
             case 7:
@@ -931,7 +426,7 @@ public class MainActivity extends AppCompatActivity implements SiteBridge {
                 boolean toWeb = !webMode();
                 prefs.edit().putString("viewMode", toWeb ? "web" : "android").apply();
                 toast(toWeb ? "Website view on \u2014 LMPs still update every minute" : "Android view on");
-                if (phase == Phase.READY) {
+                if (signIn.ready()) {
                     if (toWeb) show(Screen.WEB);
                     else if (lmpRows.isEmpty() && !fetcher().busy()) openLmp();
                     else show(Screen.LMP);
@@ -945,7 +440,7 @@ public class MainActivity extends AppCompatActivity implements SiteBridge {
                 toast(on ? "LMPs will open automatically after sign-in" : "Auto-open turned off");
                 return true;
             case 12:
-                NodePicker.show(this, () -> { if (phase == Phase.READY) openLmp(); });
+                NodePicker.show(this, () -> { if (signIn.ready()) openLmp(); });
                 return true;
             case 11:
                 js("__mpi.menus()", o -> {
@@ -960,13 +455,13 @@ public class MainActivity extends AppCompatActivity implements SiteBridge {
             case 5:
                 new com.google.android.material.dialog.MaterialAlertDialogBuilder(this).setTitle("Logout")
                         .setMessage("Sign out of MPI UIP?")
-                        .setPositiveButton("Logout", (d, w) -> signOut())
+                        .setPositiveButton("Logout", (d, w) -> signIn.signOut())
                         .setNegativeButton("Cancel", null).show();
                 return true;
             case 6:
                 prefs.edit().remove("certAlias").apply();
                 toast("You'll be asked for your certificate again");
-                web.loadUrl(BASE);
+                web.loadUrl(SignInFlow.BASE);
                 return true;
             default:
                 return super.onOptionsItemSelected(item);
@@ -1028,7 +523,7 @@ public class MainActivity extends AppCompatActivity implements SiteBridge {
         public void run() {
             h.removeCallbacks(this);
             boolean showing = screen == Screen.LMP || (webMode() && screen == Screen.WEB);
-            if (phase == Phase.READY && lmpFlow && showing && !fetcher().busy() && !lmpRows.isEmpty()) {
+            if (signIn.ready() && lmpFlow && showing && !fetcher().busy() && !lmpRows.isEmpty()) {
                 ev("auto refresh");
                 lmpScreen.setInfo("Updating\u2026  Interval End " + LmpSettings.targetIntervalEnd());
                 fetcher().refresh();
@@ -1082,7 +577,7 @@ public class MainActivity extends AppCompatActivity implements SiteBridge {
 
     /** Website menu navigation for other pages (Market Result, Status...). */
     private void goPath(String[] path) {
-        if (phase != Phase.READY) {
+        if (!signIn.ready()) {
             toast("Sign in first");
             return;
         }
@@ -1114,8 +609,7 @@ public class MainActivity extends AppCompatActivity implements SiteBridge {
 
     private void show(Screen s) {
         screen = s;
-        cardsPanel.setVisibility(s == Screen.CARDS ? View.VISIBLE : View.GONE);
-        if (s == Screen.CARDS) cardsPanel.bringToFront();
+        cards.setVisible(s == Screen.CARDS);
         lmpScreen.setVisibility(s == Screen.LMP ? View.VISIBLE : View.GONE);
         if (s == Screen.LMP) lmpScreen.bringToFront();
         toolbar.setNavigationIcon(s == Screen.LMP ? null : tinted(R.drawable.ic_arrow_back, Color.WHITE));
@@ -1134,180 +628,59 @@ public class MainActivity extends AppCompatActivity implements SiteBridge {
         invalidateOptionsMenu();
     }
 
-    // ------------------------------------------------------------------ card view
-
-    private static class Row {
-        String title = "";
-        final List<String[]> kv = new ArrayList<>();
-        String hay = "";
-    }
-
-    private class CardAdapter extends RecyclerView.Adapter<CardAdapter.VH> {
-        List<Row> all = new ArrayList<>();
-        List<Row> shown = new ArrayList<>();
-
-        void set(List<Row> r) {
-            all = r;
-            filter(cardSearch == null || cardSearch.getText() == null ? "" : cardSearch.getText().toString());
-        }
-
-        void filter(String q) {
-            String s = q.toLowerCase(Locale.ROOT).trim();
-            shown = new ArrayList<>();
-            for (Row r : all) if (s.isEmpty() || r.hay.contains(s)) shown.add(r);
-            notifyDataSetChanged();
-        }
-
-        class VH extends RecyclerView.ViewHolder {
-            final TextView title;
-            final LinearLayout body;
-
-            VH(View v, TextView t, LinearLayout b) {
-                super(v);
-                title = t;
-                body = b;
-            }
-        }
-
-        @Override
-        public VH onCreateViewHolder(ViewGroup p, int type) {
-            LinearLayout c = new LinearLayout(MainActivity.this);
-            c.setOrientation(LinearLayout.VERTICAL);
-            c.setPadding(dp(16), dp(14), dp(16), dp(14));
-            GradientDrawable g = new GradientDrawable();
-            g.setColor(Color.WHITE);
-            g.setCornerRadius(dp(14));
-            g.setStroke(dp(1), 0xFFE0E0E0);
-            c.setBackground(g);
-            RecyclerView.LayoutParams lp = new RecyclerView.LayoutParams(-1, -2);
-            lp.setMargins(dp(12), dp(6), dp(12), dp(6));
-            c.setLayoutParams(lp);
-
-            TextView t = new TextView(MainActivity.this);
-            t.setTextSize(15);
-            t.setTextColor(BLUE);
-            t.setTypeface(t.getTypeface(), android.graphics.Typeface.BOLD);
-            c.addView(t);
-
-            LinearLayout b = new LinearLayout(MainActivity.this);
-            b.setOrientation(LinearLayout.VERTICAL);
-            LinearLayout.LayoutParams bl = new LinearLayout.LayoutParams(-1, -2);
-            bl.setMargins(0, dp(8), 0, 0);
-            c.addView(b, bl);
-            return new VH(c, t, b);
-        }
-
-        @Override
-        public void onBindViewHolder(VH vh, int pos) {
-            Row r = shown.get(pos);
-            vh.title.setText(r.title);
-            vh.body.removeAllViews();
-            for (String[] kv : r.kv) {
-                LinearLayout line = new LinearLayout(MainActivity.this);
-                line.setOrientation(LinearLayout.HORIZONTAL);
-                line.setPadding(0, dp(3), 0, dp(3));
-                TextView k = new TextView(MainActivity.this);
-                k.setText(kv[0]);
-                k.setTextSize(12);
-                k.setTextColor(0xFF757575);
-                line.addView(k, new LinearLayout.LayoutParams(0, -2, 0.42f));
-                TextView v = new TextView(MainActivity.this);
-                v.setText(kv[1]);
-                v.setTextSize(13);
-                v.setTextColor(0xFF212121);
-                line.addView(v, new LinearLayout.LayoutParams(0, -2, 0.58f));
-                vh.body.addView(line);
-            }
-        }
-
-        @Override
-        public int getItemCount() {
-            return shown.size();
-        }
-    }
-
-    private void setupCards() {
-        cardList.setLayoutManager(new LinearLayoutManager(this));
-        cardList.setAdapter(cardAdapter);
-        cardSearch.addTextChangedListener(new TextWatcher() {
-            @Override
-            public void beforeTextChanged(CharSequence s, int a, int b, int c) {
-            }
-
-            @Override
-            public void onTextChanged(CharSequence s, int a, int b, int c) {
-                cardAdapter.filter(s.toString());
-            }
-
-            @Override
-            public void afterTextChanged(Editable s) {
-            }
-        });
-        MaterialButton prev = findViewById(R.id.btnPrev);
-        MaterialButton next = findViewById(R.id.btnNext);
-        prev.setOnClickListener(v -> changePage(-1));
-        next.setOnClickListener(v -> changePage(1));
-    }
-
-    private void changePage(int dir) {
-        js("__mpi.page(" + dir + ")", o -> {
-            if (o == null || !"ok".equals(o.optString("r"))) {
-                toast(dir > 0 ? "No next page found" : "No previous page found");
-                return;
-            }
-            h.postDelayed(this::openCards, 1500);
-        });
-    }
-
     private void openCards() {
-        cur().evaluateJavascript(mpiJs, null);
-        js("__mpi.grid(" + JSONObject.quote(priceNode()) + ")", o -> {
-            JSONArray rows = o == null ? null : o.optJSONArray("rows");
-            if (o == null || !o.optBoolean("ok") || rows == null || rows.length() == 0) {
-                toast("No table found on this page");
-                return;
+        cards.open(priceNode(), () -> show(Screen.CARDS));
+    }
+
+    // ------------------------------------------------------------------ helpers
+
+    private int dp(int v) {
+        return Math.round(v * getResources().getDisplayMetrics().density);
+    }
+
+    private Drawable tinted(int res, int color) {
+        Drawable d = ContextCompat.getDrawable(this, res);
+        if (d == null) return null;
+        d = DrawableCompat.wrap(d.mutate());
+        DrawableCompat.setTint(d, color);
+        return d;
+    }
+
+    @Override
+    public void toast(String s) {
+        Toast.makeText(this, s, Toast.LENGTH_SHORT).show();
+    }
+
+    private String loadAsset(String name) {
+        try (InputStream in = getAssets().open(name);
+             ByteArrayOutputStream bo = new ByteArrayOutputStream()) {
+            byte[] buf = new byte[4096];
+            int r;
+            while ((r = in.read(buf)) > 0) bo.write(buf, 0, r);
+            return bo.toString("UTF-8");
+        } catch (IOException e) {
+            return "";
+        }
+    }
+
+    private void goBack() {
+        if (screen == Screen.CARDS) show(Screen.WEB);
+        else if (cur().canGoBack()) cur().goBack();
+    }
+
+    /** Runs a JS expression from mpi.js and hands back the parsed JSON (or null). */
+    @Override
+    public void js(String expr, SiteBridge.Cb cb) {
+        String code = "(function(){try{return " + expr
+                + "}catch(e){return JSON.stringify({jsError:String(e)})}})()";
+        cur().evaluateJavascript(code, raw -> {
+            JSONObject o = null;
+            try {
+                Object v = new JSONTokener(raw == null ? "null" : raw).nextValue();
+                if (v instanceof String) o = new JSONObject((String) v);
+            } catch (Exception ignored) {
             }
-            JSONArray heads = o.optJSONArray("heads");
-            int maxCells = 0;
-            for (int i = 0; i < rows.length(); i++) {
-                JSONArray c = rows.optJSONArray(i);
-                if (c != null) maxCells = Math.max(maxCells, c.length());
-            }
-            if (heads == null || heads.length() == 0) {
-                heads = new JSONArray();
-                for (int i = 0; i < maxCells; i++) heads.put("Column " + (i + 1));
-            }
-            int hn = heads.length();
-            List<Row> list = new ArrayList<>();
-            for (int i = 0; i < rows.length(); i++) {
-                JSONArray cells = rows.optJSONArray(i);
-                if (cells == null) continue;
-                int off = Math.max(0, cells.length() - hn);
-                Row r = new Row();
-                StringBuilder hay = new StringBuilder();
-                for (int j = 0; j < hn; j++) {
-                    int idx = j + off;
-                    if (idx >= cells.length()) break;
-                    String hd = heads.optString(j, "").trim();
-                    String val = cells.optString(idx, "").trim();
-                    if (hd.isEmpty() || val.isEmpty()) continue;
-                    hay.append(val).append(' ');
-                    if (r.title.isEmpty()) r.title = val;
-                    else r.kv.add(new String[]{hd, val});
-                }
-                if (r.title.isEmpty()) continue;
-                r.hay = hay.toString().toLowerCase(Locale.ROOT);
-                list.add(r);
-            }
-            if (list.isEmpty()) {
-                toast("This table has no readable columns");
-                return;
-            }
-            cardAdapter.set(list);
-            String total = o.optString("total", "");
-            cardInfo.setText(list.size() + " rows on this page"
-                    + (total.isEmpty() ? "" : "  •  " + total + " total"));
-            show(Screen.CARDS);
+            if (cb != null) cb.on(o);
         });
     }
 }
