@@ -1085,6 +1085,21 @@ public class MainActivity extends AppCompatActivity {
         goPath(LMP_PATH, true);
     }
 
+    /** Shows the error with the filter-related events and a description of the page's filter controls. */
+    private void lmpFail(String msg) {
+        StringBuilder ev = new StringBuilder();
+        for (String line : evText().split("\n")) {
+            String l = line.toLowerCase(Locale.ROOT);
+            if (l.contains("filter") || l.contains("funnel") || l.contains("dropdown") || l.contains("price") || l.contains("menu")) {
+                ev.append(line).append('\n');
+            }
+        }
+        js("__mpi.diag(" + JSONObject.quote(priceNode()) + ")", o -> {
+            String page = o == null ? "(no page info)" : o.optString("text", "");
+            lmpScreen.showError(msg, ev + "\n" + page);
+        });
+    }
+
     private void askNode(Runnable after) {
         final EditText in = new EditText(this);
         in.setText(priceNode());
@@ -1343,14 +1358,14 @@ public class MainActivity extends AppCompatActivity {
                     lmpRows.clear();
                     lmpRows.addAll(parseLmp(o, node));
                     lmpScreen.setData(node, lmpRows, true);
-                    if (lmpRows.isEmpty()) lmpScreen.showError("No LMP rows for " + node + " were found on the page.");
+                    if (lmpRows.isEmpty()) lmpFail("No LMP rows for " + node + " were found on the page. The Price Node filter didn't apply.");
                 } else {
                     openCards();
                 }
             } else if (tries < 20) {
                 h.postDelayed(() -> waitForGrid(tries + 1, token), 1000);
             } else if (screen == Screen.LMP) {
-                lmpScreen.showError("The LMP page opened but its data didn't load.");
+                lmpFail("The LMP page opened but its data didn't load.");
             } else {
                 toast("The page opened, but no data table showed up yet. Tap the cards icon once it loads.");
             }

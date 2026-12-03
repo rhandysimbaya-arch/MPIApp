@@ -356,6 +356,42 @@
       return JSON.stringify({ ok: false, why: 'no dropdown option ' + value });
     },
 
+    // Describes the filter controls on the page, for troubleshooting.
+    diag: function (node) {
+      var out = [], self = this;
+      function short(x, n) { return (x || '').replace(/\s+/g, ' ').trim().substring(0, n || 160); }
+      try {
+        self._filterBtns().forEach(function (b, i) {
+          var src = (b.el.src || (b.el.style && b.el.style.backgroundImage) || '').split('/').pop();
+          out.push('btn' + i + ': title="' + short(b.t, 40) + '" tag=' + b.el.tagName + ' src=' + short(src, 40) + ' cls=' + short(String(b.el.className), 40));
+        });
+      } catch (e) { out.push('btn err ' + e); }
+      var ds = docs();
+      for (var k = 0; k < ds.length; k++) {
+        var d = ds[k];
+        [].forEach.call(d.querySelectorAll('select'), function (sl) {
+          if (!vis(sl)) return;
+          var ops = [].slice.call(sl.options, 0, 4).map(function (o) { return o.text; });
+          var hit = [].some.call(sl.options, function (o) { return o.text.toLowerCase().indexOf(node.toLowerCase()) >= 0; });
+          out.push('select name=' + sl.name + ' options=' + sl.options.length + ' has node=' + hit + ' first=' + ops.join('|'));
+        });
+        [].forEach.call(d.querySelectorAll('input:not([type=hidden])'), function (x) {
+          if (!vis(x)) return;
+          var r = x.getBoundingClientRect();
+          out.push('input type=' + x.type + ' val="' + short(x.value, 30) + '" at ' + Math.round(r.left) + ',' + Math.round(r.top) + ' cls=' + short(String(x.className), 40));
+        });
+        [].forEach.call(d.querySelectorAll('[role=dialog],.dijitDialog,.dijitPopup,.dijitTooltipDialog'), function (dl) {
+          if (vis(dl)) out.push('dialog: ' + short(dl.innerText, 200));
+        });
+        var lab = null;
+        [].some.call(d.querySelectorAll('td,span,label,div'), function (e) {
+          if (vis(e) && /^price\s*node$/i.test((e.innerText || '').trim())) { lab = e; return true; }
+        });
+        if (lab) out.push('label html: ' + short((lab.parentElement || lab).outerHTML, 400));
+      }
+      return JSON.stringify({ ok: true, text: out.slice(0, 40).join('\n') });
+    },
+
     // Visible menu labels, for diagnostics.
     menus: function () {
       var ds = docs(), out = [];

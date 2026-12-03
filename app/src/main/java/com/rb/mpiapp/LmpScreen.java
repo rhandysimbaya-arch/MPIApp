@@ -54,9 +54,11 @@ public class LmpScreen extends FrameLayout {
 
     private final LinearLayout content;
     private final LinearLayout statusBox;
+    private final View statusWrap;
     private final ProgressBar statusSpin;
     private final TextView statusText;
     private final TextView statusAction;
+    private final TextView statusDetails;
 
     private final TextView tvNode, tvLatestTime, tvLatest, tvRtd, tvChange;
     private final ChartView chart;
@@ -168,7 +170,7 @@ public class LmpScreen extends FrameLayout {
         statusBox.setOrientation(LinearLayout.VERTICAL);
         statusBox.setGravity(Gravity.CENTER);
         statusBox.setBackgroundColor(BG);
-        statusBox.setPadding(dp(32), 0, dp(32), 0);
+        statusBox.setPadding(dp(24), dp(40), dp(24), dp(24));
         statusBox.setClickable(true);
         statusSpin = new ProgressBar(c);
         statusBox.addView(statusSpin);
@@ -186,20 +188,38 @@ public class LmpScreen extends FrameLayout {
         statusWeb.setPadding(0, dp(16), 0, 0);
         statusWeb.setOnClickListener(v -> actions.website());
         statusBox.addView(statusWeb);
-        addView(statusBox, new LayoutParams(-1, -1));
+        statusDetails = text(c, "", 10, GRAY, false);
+        statusDetails.setTypeface(Typeface.MONOSPACE);
+        statusDetails.setTextIsSelectable(true);
+        statusDetails.setPadding(0, dp(16), 0, 0);
+        statusDetails.setVisibility(GONE);
+        statusBox.addView(statusDetails, new LinearLayout.LayoutParams(-1, -2));
+        ScrollView statusScroll = new ScrollView(c);
+        statusScroll.setFillViewport(true);
+        statusScroll.addView(statusBox, new ViewGroup.LayoutParams(-1, -2));
+        statusScroll.setBackgroundColor(BG);
+        statusWrap = statusScroll;
+        addView(statusScroll, new LayoutParams(-1, -1));
     }
 
     // ------------------------------------------------------------------ state
 
     public void showLoading(String msg) {
-        statusBox.setVisibility(VISIBLE);
+        statusWrap.setVisibility(VISIBLE);
+        statusDetails.setVisibility(GONE);
         statusSpin.setVisibility(VISIBLE);
         statusText.setText(msg);
         statusAction.setVisibility(GONE);
     }
 
     public void showError(String msg) {
-        statusBox.setVisibility(VISIBLE);
+        showError(msg, null);
+    }
+
+    public void showError(String msg, String details) {
+        statusWrap.setVisibility(VISIBLE);
+        statusDetails.setText(details == null ? "" : "Details for support:\n" + details);
+        statusDetails.setVisibility(details == null || details.isEmpty() ? GONE : VISIBLE);
         statusSpin.setVisibility(GONE);
         statusText.setText(msg);
         statusAction.setText("Try again");
@@ -213,7 +233,7 @@ public class LmpScreen extends FrameLayout {
     }
 
     public void setData(String node, List<Interval> rows, boolean canOlder) {
-        statusBox.setVisibility(GONE);
+        statusWrap.setVisibility(GONE);
         setOlderBusy(false);
         btnOlder.setVisibility(canOlder ? VISIBLE : GONE);
         tvNode.setText(node);
