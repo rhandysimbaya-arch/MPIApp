@@ -472,6 +472,7 @@ public class MainActivity extends AppCompatActivity {
         inUser.setText(prefs.getString("user", ""));
         findViewById(R.id.btnLogin).setOnClickListener(v -> doLogin());
         findViewById(R.id.tvWebLogin).setOnClickListener(v -> useWebLogin());
+        findViewById(R.id.tvTest).setOnClickListener(v -> runTest());
     }
 
     private void showLoginForm(String msg) {
@@ -520,6 +521,38 @@ public class MainActivity extends AppCompatActivity {
             phaseStart = System.currentTimeMillis();
             h.postDelayed(this::pollState, 1000);
         });
+    }
+
+    /** Reports exactly what happens when this phone tries to reach the site. */
+    private void runTest() {
+        toast("Testing connection...");
+        final String webInfo = "App page: " + (web.getUrl() == null ? "(nothing loaded)" : web.getUrl())
+                + "\nProgress: " + web.getProgress() + "%"
+                + (loadError.isEmpty() ? "" : "\n" + loadError);
+        new Thread(() -> {
+            StringBuilder sb = new StringBuilder();
+            long t0 = System.currentTimeMillis();
+            try {
+                java.net.HttpURLConnection c = (java.net.HttpURLConnection) new java.net.URL(BASE).openConnection();
+                c.setConnectTimeout(15000);
+                c.setReadTimeout(15000);
+                c.setInstanceFollowRedirects(false);
+                int code = c.getResponseCode();
+                sb.append("Reached the server: HTTP ").append(code);
+                String loc = c.getHeaderField("Location");
+                if (loc != null) sb.append("\nRedirects to: ").append(loc);
+                c.disconnect();
+            } catch (Exception e) {
+                sb.append(e.getClass().getSimpleName()).append(": ").append(e.getMessage());
+            }
+            sb.append("\n(").append(System.currentTimeMillis() - t0).append(" ms)\n\n").append(webInfo);
+            final String msg = sb.toString();
+            runOnUiThread(() -> new AlertDialog.Builder(MainActivity.this)
+                    .setTitle("Connection test")
+                    .setMessage(msg)
+                    .setPositiveButton("OK", null)
+                    .show());
+        }).start();
     }
 
     private void useWebLogin() {
