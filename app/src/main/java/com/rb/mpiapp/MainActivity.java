@@ -201,18 +201,56 @@ public class MainActivity extends AppCompatActivity {
         phaseStart = System.currentTimeMillis();
         show(Screen.WEB);
         web.loadUrl(BASE);
+        h.postDelayed(monitor, 4000);
         h.postDelayed(this::pollState, 1200);
     }
 
     @Override
     protected void onDestroy() {
         h.removeCallbacksAndMessages(null);
+        h.removeCallbacks(monitor);
         for (WebView w : popups) w.destroy();
         if (web != null) web.destroy();
         super.onDestroy();
     }
 
     // ------------------------------------------------------------------ helpers
+
+    private int lastProg = -1, stallTicks = 0, stallRetries = 0;
+    private final Runnable monitor = new Runnable() {
+        @Override
+        public void run() {
+            try {
+                WebView w = cur();
+                int p = w.getProgress();
+                if (p >= 100) {
+                    stallRetries = 0;
+                    stallTicks = 0;
+                } else if (p == lastProg) {
+                    stallTicks++;
+                } else {
+                    stallTicks = 0;
+                }
+                lastProg = p;
+                if (stallTicks >= 2 && p < 100) {
+                    stallTicks = 0;
+                    if (stallRetries < 8) {
+                        stallRetries++;
+                        ev("stalled at " + p + "% - restarting load (" + stallRetries + ")");
+                        w.stopLoading();
+                        String u = w.getUrl();
+                        if (w == web && (u == null || u.equals("about:blank") || u.contains("logon"))) {
+                            w.loadUrl(BASE);
+                        } else {
+                            w.reload();
+                        }
+                    }
+                }
+            } catch (Exception ignored) {
+            }
+            h.postDelayed(this, 4000);
+        }
+    };
 
     /** The window the user is looking at: the newest pop-up, or the main view. */
     private WebView cur() {
@@ -332,24 +370,6 @@ public class MainActivity extends AppCompatActivity {
                 ev((v == web ? "page started " : "popup page started ") + url);
                 loadError = "";
                 progress.setVisibility(View.VISIBLE);
-                // Watchdog: the server sometimes never answers. Retry a stalled page automatically.
-                final String started = url;
-                final int tries = v.getTag() instanceof Integer ? (Integer) v.getTag() : 0;
-                h.postDelayed(() -> {
-                    try {
-                        if (v.getProgress() < 100 && started != null && started.equals(v.getUrl())
-                                && (v == web || popups.contains(v))) {
-                            if ((v.getTag() instanceof Integer ? (Integer) v.getTag() : 0) < 5) {
-                                v.setTag(tries + 1);
-                                ev("stalled at " + v.getProgress() + "% - retry " + (tries + 1));
-                                v.reload();
-                            } else {
-                                ev("stalled - gave up");
-                            }
-                        }
-                    } catch (Exception ignored) {
-                    }
-                }, 8000);
             }
 
             @Override
