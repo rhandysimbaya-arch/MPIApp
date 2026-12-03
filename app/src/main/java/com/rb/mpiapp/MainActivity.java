@@ -741,6 +741,7 @@ public class MainActivity extends AppCompatActivity {
     }
 
     private void showLoginForm(String msg) {
+        final boolean wasLoggingIn = phase == Phase.LOGGING_IN;
         if (phase != Phase.NEED_LOGIN) {
             readyAnim = 0;
             setReadiness(false, Math.min(cur().getProgress(), 85), "Connecting to MPI...",
@@ -752,11 +753,11 @@ public class MainActivity extends AppCompatActivity {
         loginSpinner.setVisibility(View.GONE);
         tvChecking.setVisibility(View.GONE);
         loginForm.setVisibility(View.VISIBLE);
-        if (msg == null || msg.isEmpty()) {
-            tvLoginError.setVisibility(View.GONE);
-        } else {
-            tvLoginError.setText(msg);
-            tvLoginError.setVisibility(View.VISIBLE);
+        // No red notes under the password field. Real sign-in problems show briefly as a toast.
+        tvLoginError.setVisibility(View.GONE);
+        if (msg != null && !msg.isEmpty()) {
+            ev("login note: " + msg);
+            if (wasLoggingIn) toast(msg);
         }
     }
 
