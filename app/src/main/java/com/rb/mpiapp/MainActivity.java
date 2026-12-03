@@ -1015,23 +1015,47 @@ public class MainActivity extends AppCompatActivity {
         });
     }
 
-    /** Puts the saved price node into the page's "Price Node" filter, then waits for data. */
+    /**
+     * Filters the DIPC LMP grid to the saved price node using the grid's funnel button,
+     * then falls back to the page's Price Node dropdown + Apply, then to filtering the cards.
+     */
     private void applyNodeFilter(int tries, int token) {
         if (token != navToken) return;
         final String node = priceNode();
         pendingFilter = node;
         cur().evaluateJavascript(mpiJs, null);
-        js("__mpi.setField(\"Price Node\"," + JSONObject.quote(node) + ")", o -> {
+        js("__mpi.filterButtons()", list -> {
+            if (token != navToken) return;
+            JSONArray items = list == null ? null : list.optJSONArray("items");
+            if ((items == null || items.length() == 0) && tries < 8) {
+                h.postDelayed(() -> applyNodeFilter(tries + 1, token), 1000);
+                return;
+            }
+            ev("grid filter buttons: " + (items == null ? "none" : items.toString()));
+            js("__mpi.clickFunnel()", o -> {
+                if (token != navToken) return;
+                ev("funnel: " + (o == null ? "error" : o.toString()));
+                h.postDelayed(() -> fillFunnel(node, 0, token), 900);
+            });
+        });
+    }
+
+    private void fillFunnel(String node, int tries, int token) {
+        if (token != navToken) return;
+        js("__mpi.fillColumnFilter(\"Price Node\"," + JSONObject.quote(node) + ")", o -> {
             if (token != navToken) return;
             if (o != null && o.optBoolean("ok")) {
-                ev("price node set to " + node + " (" + o.optString("how") + ", button: "
-                        + (o.optString("pressed").isEmpty() ? "none" : o.optString("pressed")) + ")");
-                h.postDelayed(() -> waitForGrid(0, token), 1500);
-            } else if (tries < 5) {
-                h.postDelayed(() -> applyNodeFilter(tries + 1, token), 1000);
+                ev("price node filter set to " + node + " via " + o.optString("how")
+                        + (o.optString("pressed").isEmpty() ? "" : " (" + o.optString("pressed") + ")"));
+                h.postDelayed(() -> waitForGrid(0, token), 2000);
+            } else if (tries < 3) {
+                h.postDelayed(() -> fillFunnel(node, tries + 1, token), 800);
             } else {
-                ev("Price Node field not found (" + (o == null ? "?" : o.optString("why")) + ") - filtering cards instead");
-                waitForGrid(0, token);
+                ev("funnel filter box not found - trying the Price Node dropdown");
+                js("__mpi.selectAndApply(\"Price Node\"," + JSONObject.quote(node) + ")", r -> {
+                    ev("dropdown: " + (r == null ? "error" : r.toString()));
+                    h.postDelayed(() -> waitForGrid(0, token), 2000);
+                });
             }
         });
     }
@@ -1043,7 +1067,15 @@ public class MainActivity extends AppCompatActivity {
         js("__mpi.grid()", o -> {
             if (token != navToken) return;
             JSONArray rows = o == null ? null : o.optJSONArray("rows");
-            if (rows != null && rows.length() > 0) {
+            boolean hasNode = pendingFilter == null;
+            for (int i = 0; !hasNode && rows != null && i < rows.length(); i++) {
+                if (rows.optJSONArray(i) != null
+                        && rows.optJSONArray(i).toString().toLowerCase(Locale.ROOT).contains(pendingFilter.toLowerCase(Locale.ROOT))) {
+                    hasNode = true;
+                }
+            }
+            if (rows != null && rows.length() > 0 && (hasNode || tries >= 12)) {
+                if (!hasNode) ev("filtered rows for " + pendingFilter + " not visible yet");
                 openCards();
             } else if (tries < 20) {
                 h.postDelayed(() -> waitForGrid(tries + 1, token), 1000);

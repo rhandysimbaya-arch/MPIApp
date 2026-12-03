@@ -218,6 +218,144 @@
       return JSON.stringify({ ok: true, how: how, pressed: pressed });
     },
 
+    // ---- grid toolbar funnel filter
+    // Lists the grid's filter buttons (funnel icons) in screen order.
+    _filterBtns: function () {
+      var ds = docs(), out = [];
+      for (var k = 0; k < ds.length; k++) {
+        var els = ds[k].querySelectorAll('[title],[alt],[aria-label],img,[class*=ilter]');
+        for (var i = 0; i < els.length; i++) {
+          var el = els[i];
+          var t = ((el.title || el.alt || el.getAttribute('aria-label') || '') + ' ' + (el.className && el.className.baseVal === undefined ? el.className : '') + ' ' + (el.src || '') + ' ' + (el.style && el.style.backgroundImage || '')).toLowerCase();
+          if (!/filter|funnel/.test(t) || !vis(el)) continue;
+          var r = el.getBoundingClientRect();
+          if (r.width > 80 || r.height > 80) continue;
+          var dup = false;
+          for (var j = 0; j < out.length; j++) if (out[j].el.contains(el) || el.contains(out[j].el)) { dup = true; break; }
+          if (!dup) out.push({ el: el, x: r.left, y: r.top, t: (el.title || el.alt || el.getAttribute('aria-label') || '').trim(), raw: t });
+        }
+      }
+      out.sort(function (a, b) { return Math.abs(a.y - b.y) > 8 ? a.y - b.y : a.x - b.x; });
+      return out;
+    },
+
+    filterButtons: function () {
+      return JSON.stringify({ ok: true, items: this._filterBtns().map(function (b) { return b.t || b.raw.substring(0, 60); }) });
+    },
+
+    // Clicks the plain funnel: the one that is not "Filter..." (dialog) and not "Remove/Clear".
+    clickFunnel: function () {
+      var bs = this._filterBtns();
+      if (!bs.length) return JSON.stringify({ ok: false, why: 'no filter buttons' });
+      var pick = null;
+      for (var i = 0; i < bs.length && !pick; i++) if (/quick|selection|select|row|value|toggle/.test(bs[i].raw)) pick = bs[i];
+      if (!pick) {
+        var plain = bs.filter(function (b) { return !/remove|clear|reset|undo|\.\.\.|advanced|dialog/.test(b.raw); });
+        pick = plain.length > 1 ? plain[plain.length - 1] : (bs[2] || plain[0] || bs[bs.length - 1]);
+      }
+      var el = pick.el, w = el.ownerDocument.defaultView || window;
+      var target = el.closest ? (el.closest('a,button,[role=button],[onclick],.dijitButton,td') || el) : el;
+      var r = el.getBoundingClientRect();
+      var o = { bubbles: true, cancelable: true, view: w, clientX: r.left + r.width / 2, clientY: r.top + r.height / 2 };
+      ['mouseover', 'mousedown', 'mouseup', 'click'].forEach(function (n) { try { target.dispatchEvent(new w.MouseEvent(n, o)); } catch (e) {} });
+      return JSON.stringify({ ok: true, picked: pick.t || pick.raw.substring(0, 60), count: bs.length });
+    },
+
+    // After the funnel: type the value into the filter box for the given column and apply it.
+    fillColumnFilter: function (col, value) {
+      function norm(x) { return (x || '').toLowerCase().replace(/[^a-z0-9]/g, ''); }
+      var want = norm(col), ds = docs();
+      function press(el) {
+        var w = el.ownerDocument.defaultView || window;
+        ['keydown', 'keypress', 'keyup'].forEach(function (n) {
+          el.dispatchEvent(new w.KeyboardEvent(n, { bubbles: true, key: 'Enter', code: 'Enter', keyCode: 13, which: 13 }));
+        });
+      }
+      function clickBtn(scope, re) {
+        var bs = scope.querySelectorAll('button,input[type=button],input[type=submit],.dijitButton,[role=button],a,span');
+        for (var i = 0; i < bs.length; i++) {
+          var t = ((bs[i].innerText || bs[i].value || bs[i].title || '') + '').trim();
+          if (vis(bs[i]) && re.test(t)) {
+            var w = bs[i].ownerDocument.defaultView || window;
+            ['mousedown', 'mouseup', 'click'].forEach(function (n) { bs[i].dispatchEvent(new w.MouseEvent(n, { bubbles: true, cancelable: true, view: w })); });
+            return t;
+          }
+        }
+        return '';
+      }
+      for (var k = 0; k < ds.length; k++) {
+        var d = ds[k];
+        // 1) A filter dialog
+        var dlgs = [].filter.call(d.querySelectorAll('[role=dialog],.dijitDialog,.dijitPopup,.dijitTooltipDialog'), vis);
+        for (var a = 0; a < dlgs.length; a++) {
+          var dlg = dlgs[a];
+          var sels = dlg.querySelectorAll('select');
+          for (var s1 = 0; s1 < sels.length; s1++) {
+            for (var q = 0; q < sels[s1].options.length; q++) if (norm(sels[s1].options[q].text) === want) {
+              sels[s1].selectedIndex = q; sels[s1].dispatchEvent(new Event('change', { bubbles: true }));
+            }
+          }
+          var ins = [].filter.call(dlg.querySelectorAll('input[type=text],input:not([type]),textarea'), vis);
+          if (ins.length) {
+            var inp = ins[ins.length - 1];
+            setVal(inp, value); press(inp);
+            var b = clickBtn(dlg, /^(ok|apply|filter|search|go|find)$/i);
+            return JSON.stringify({ ok: true, how: 'dialog', pressed: b });
+          }
+        }
+        // 2) A filter row under the column header
+        var heads = d.querySelectorAll('[role=columnheader],th,td');
+        var hd = null;
+        for (var h = 0; h < heads.length; h++) if (vis(heads[h]) && norm(heads[h].innerText) === want) { hd = heads[h]; break; }
+        if (hd) {
+          var hr = hd.getBoundingClientRect(), cx = hr.left + hr.width / 2;
+          var all = [].filter.call(d.querySelectorAll('input[type=text],input:not([type]),input[type=search]'), vis);
+          var bestIn = null, bestDy = 1e9;
+          all.forEach(function (x) {
+            var r = x.getBoundingClientRect();
+            if (r.left <= cx && r.right >= cx && r.top >= hr.top - 60) {
+              var dy = Math.abs(r.top - hr.bottom);
+              if (dy < bestDy) { bestDy = dy; bestIn = x; }
+            }
+          });
+          if (bestIn) {
+            setVal(bestIn, value); press(bestIn);
+            return JSON.stringify({ ok: true, how: 'filter row' });
+          }
+        }
+      }
+      return JSON.stringify({ ok: false, why: 'no filter box appeared' });
+    },
+
+    // Fallback: the page's own "Price Node" dropdown + Apply.
+    selectAndApply: function (label, value) {
+      function norm(x) { return (x || '').toLowerCase().replace(/[^a-z0-9]/g, ''); }
+      var ds = docs();
+      for (var k = 0; k < ds.length; k++) {
+        var sels = ds[k].querySelectorAll('select');
+        for (var i = 0; i < sels.length; i++) {
+          var sl = sels[i];
+          for (var q = 0; q < sl.options.length; q++) {
+            if (norm(sl.options[q].text) === norm(value) || norm(sl.options[q].value) === norm(value)) {
+              sl.selectedIndex = q;
+              sl.dispatchEvent(new Event('change', { bubbles: true }));
+              var d = ds[k], bs = d.querySelectorAll('button,input[type=button],input[type=submit],a,span,div');
+              for (var b = 0; b < bs.length; b++) {
+                var t = ((bs[b].innerText || bs[b].value || '') + '').trim();
+                if (vis(bs[b]) && /^apply$/i.test(t)) {
+                  var w = d.defaultView || window;
+                  ['mousedown', 'mouseup', 'click'].forEach(function (n) { bs[b].dispatchEvent(new w.MouseEvent(n, { bubbles: true, cancelable: true, view: w })); });
+                  return JSON.stringify({ ok: true, how: 'dropdown+apply' });
+                }
+              }
+              return JSON.stringify({ ok: true, how: 'dropdown only' });
+            }
+          }
+        }
+      }
+      return JSON.stringify({ ok: false, why: 'no dropdown option ' + value });
+    },
+
     // Visible menu labels, for diagnostics.
     menus: function () {
       var ds = docs(), out = [];
