@@ -98,6 +98,7 @@ public class MainActivity extends AppCompatActivity {
     private boolean siteReady = false;
     private View btnLogin;
     private int readyAnim = 0;
+    private boolean stuckReload = false;
     private RecyclerView cardList;
 
     private SharedPreferences prefs;
@@ -180,6 +181,17 @@ public class MainActivity extends AppCompatActivity {
         tvReady = findViewById(R.id.tvReady);
         tvReadyPct = findViewById(R.id.tvReadyPct);
         tvReadyHint = findViewById(R.id.tvReadyHint);
+        tvReadyHint.setOnClickListener(v -> {
+            if (!stuckReload || siteReady) return;
+            ev("user asked to reload the sign-in page");
+            stuckReload = false;
+            readyAnim = 0;
+            phaseStart = System.currentTimeMillis();
+            closeAllPopups();
+            web.stopLoading();
+            web.loadUrl(BASE);
+            setReadiness(false, 0, "Loading the sign-in page...", "Reloading...");
+        });
         cardInfo = findViewById(R.id.cardInfo);
         cardList = findViewById(R.id.cardList);
 
@@ -429,6 +441,7 @@ public class MainActivity extends AppCompatActivity {
             @Override
             public void onPageCommitVisible(WebView v, String url) {
                 ev("visible " + url);
+                v.evaluateJavascript(mpiJs, null);
                 if (v == cur()) committed = true;
             }
 
@@ -817,6 +830,7 @@ public class MainActivity extends AppCompatActivity {
         tvReadyPct.setText(ready ? "\u2713 Ready" : pct + "%");
         tvReadyPct.setTextColor(ready ? col : Color.parseColor("#757575"));
         tvReadyHint.setText(hint);
+        tvReadyHint.setTextColor(!ready && hint.contains("Tap here") ? Color.parseColor("#C62828") : Color.parseColor("#757575"));
         inUser.setEnabled(ready);
         inPass.setEnabled(ready);
         btnLogin.setEnabled(ready);
@@ -839,16 +853,17 @@ public class MainActivity extends AppCompatActivity {
             setReadiness(false, 60, "Clearing your previous session...",
                     "The site still had an old session open. This takes a few seconds.");
         } else if (prog < 100) {
-            // page loading: show real progress, but keep the bar moving a little
-            readyAnim = Math.min(readyAnim + 3, 85);
-            setReadiness(false, Math.max(prog * 85 / 100, Math.min(readyAnim, 40)), "Connecting to MPI...",
-                    secs > 40 ? "Taking longer than usual. Check your connection or tap Test connection."
+            readyAnim = Math.min(readyAnim + 1, 80);
+            int shown = Math.max(prog * 90 / 100, readyAnim);
+            setReadiness(false, shown, "Loading the sign-in page...",
+                    secs > 25 ? "The site is slow to respond (page at " + prog + "%). Tap here to reload it."
                             : "Checking the security certificate and loading the sign-in page.");
         } else {
-            setReadiness(false, 90, "Waiting for the sign-in page...",
-                    secs > 40 ? "The site loaded but no sign-in form showed up. Tap Test connection for details."
+            setReadiness(false, 92, "Waiting for the sign-in form...",
+                    secs > 25 ? "The page loaded but the sign-in form hasn't appeared. Tap here to reload it."
                             : "Almost there. Sign-in unlocks in a moment.");
         }
+        stuckReload = !login && !inst && secs > 25;
     }
 
     private final Runnable pollTask = this::pollState;
@@ -861,6 +876,8 @@ public class MainActivity extends AppCompatActivity {
 
     private void pollState() {
         if (phase == Phase.READY) return;
+        // The site may never report "finished" (a slow resource), so inject our script every time.
+        cur().evaluateJavascript(mpiJs, null);
         js("__mpi.state()", o -> {
             boolean app = o != null && o.optBoolean("app");
             boolean login = o != null && o.optBoolean("login");
