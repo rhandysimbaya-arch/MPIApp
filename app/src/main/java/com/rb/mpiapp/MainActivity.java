@@ -86,9 +86,6 @@ public class MainActivity extends AppCompatActivity implements SiteBridge {
     private FrameLayout webHost;
     private LmpScreen lmpScreen;
     private final List<LmpScreen.Interval> lmpRows = new ArrayList<>();
-    private final ArrayList<WebView> popups = new ArrayList<>();
-    private long lastPopupAt = 0;
-    private int popupBurst = 0;
     private ProgressBar progress;
     private LinearLayout cardsPanel, loginForm;
     private TextView tvLoginError, tvChecking, cardInfo;
@@ -107,12 +104,6 @@ public class MainActivity extends AppCompatActivity implements SiteBridge {
     private Screen screen = Screen.WEB;
     private Phase phase = Phase.CHECK;
     private long phaseStart = System.currentTimeMillis();
-    private String pageTitle = "";
-    private String loadError = "";
-    private boolean sslAllowed = false;
-    private boolean sslDialogOpen = false;
-    private boolean certPicking = false;
-    private boolean sslChecking = false;
     private final java.util.ArrayList<String> events = new java.util.ArrayList<>();
 
     private synchronized void ev(String msg) {
@@ -212,7 +203,7 @@ public class MainActivity extends AppCompatActivity implements SiteBridge {
                     android.graphics.Bitmap.createScaledBitmap(bm, px, px, true)));
         }
 
-        setupWebView();
+        site = new SiteWeb(this, siteHost, h, prefs, web, webHost);
         setupCards();
         setupLogin();
 
@@ -246,20 +237,18 @@ public class MainActivity extends AppCompatActivity implements SiteBridge {
         MonitorService.stop(this);
         h.removeCallbacksAndMessages(null);
         h.removeCallbacks(monitor);
-        for (WebView w : popups) w.destroy();
-        if (web != null) web.destroy();
+        if (site != null) site.destroy();
         super.onDestroy();
     }
 
     // ------------------------------------------------------------------ helpers
 
     private int lastProg = -1, stallTicks = 0, stallRetries = 0, instTries = 0;
-    private boolean committed = false;
     private final Runnable monitor = new Runnable() {
         @Override
         public void run() {
             try {
-                if (!popups.isEmpty() || phase == Phase.READY) {
+                if (site.hasPopups() || phase == Phase.READY) {
                     h.postDelayed(this, 4000);
                     return;
                 }
@@ -274,7 +263,7 @@ public class MainActivity extends AppCompatActivity implements SiteBridge {
                     stallTicks = 0;
                 }
                 lastProg = p;
-                if (stallTicks >= 2 && p < 100 && !committed) {
+                if (stallTicks >= 2 && p < 100 && !site.committed) {
                     stallTicks = 0;
                     if (stallRetries < 8) {
                         stallRetries++;
@@ -324,20 +313,11 @@ public class MainActivity extends AppCompatActivity implements SiteBridge {
 
     /** The window the user is looking at: the newest pop-up, or the main view. */
     private WebView cur() {
-        return popups.isEmpty() ? web : popups.get(popups.size() - 1);
-    }
-
-    private void closePopup(WebView w) {
-        if (w != web && popups.remove(w)) {
-            ev("window closed");
-            webHost.removeView(w);
-            w.destroy();
-            show(screen);
-        }
+        return site.cur();
     }
 
     private void closeAllPopups() {
-        while (!popups.isEmpty()) closePopup(popups.get(popups.size() - 1));
+        site.closeAllPopups();
     }
 
     private int dp(int v) {
@@ -395,318 +375,60 @@ public class MainActivity extends AppCompatActivity implements SiteBridge {
         });
     }
 
-    // ------------------------------------------------------------------ webview
+    // ------------------------------------------------------------------ website (see SiteWeb)
 
-    private void setupWebView() {
-        configure(web);
-    }
+    private SiteWeb site;
 
-    /** Applies all settings and handlers to a WebView (the main one or a pop-up window). */
-    private void configure(final WebView web) {
-        WebSettings s = web.getSettings();
-        s.setJavaScriptEnabled(true);
-        s.setDomStorageEnabled(true);
-        s.setAllowFileAccess(false);
-        s.setUseWideViewPort(true);
-        s.setLoadWithOverviewMode(true);
-        s.setSupportZoom(true);
-        s.setBuiltInZoomControls(true);
-        s.setDisplayZoomControls(false);
-        s.setSupportMultipleWindows(true);
-        s.setJavaScriptCanOpenWindowsAutomatically(true);
-        CookieManager cm = CookieManager.getInstance();
-        cm.setAcceptCookie(true);
-        cm.setAcceptThirdPartyCookies(web, true);
+    private final SiteWeb.Host siteHost = new SiteWeb.Host() {
+        public void log(String msg) {
+            ev(msg);
+        }
 
-        web.setWebViewClient(new WebViewClient() {
-            @Override
-            public boolean shouldOverrideUrlLoading(WebView v, WebResourceRequest r) {
-                Uri u = r.getUrl();
-                ev("nav " + u);
-                String host = u.getHost();
-                String scheme = u.getScheme();
-                if (host != null && !host.endsWith("iemop.ph")
-                        && ("http".equals(scheme) || "https".equals(scheme))) {
-                    try {
-                        startActivity(new Intent(Intent.ACTION_VIEW, u));
-                    } catch (Exception ignored) {
-                    }
-                    return true;
-                }
+        public void toast(String msg) {
+            MainActivity.this.toast(msg);
+        }
+
+        public String pageScript() {
+            return mpiJs;
+        }
+
+        public void onLoading(boolean loading, int p) {
+            progress.setProgress(p);
+            progress.setVisibility(loading ? View.VISIBLE : View.GONE);
+        }
+
+        public void onPageFinished(WebView v) {
+            h.postDelayed(() -> checkInstance(v), 700);
+            if (phase == Phase.READY) h.postDelayed(MainActivity.this::checkSession, 900);
+        }
+
+        public void onWindowsChanged(boolean opened) {
+            show(screen);
+            if (opened && phase != Phase.READY) schedulePoll(1000);
+        }
+
+        public void onTitle(String title) {
+            if (screen == Screen.WEB && getSupportActionBar() != null) {
+                getSupportActionBar().setTitle(title.isEmpty() ? "MPI UIP" : title);
+            }
+        }
+
+        public boolean openFileChooser(Intent i, ValueCallback<Uri[]> cb) {
+            if (filePathCb != null) filePathCb.onReceiveValue(null);
+            filePathCb = cb;
+            try {
+                chooser.launch(i);
+                return true;
+            } catch (Exception e) {
+                filePathCb = null;
                 return false;
             }
-
-            @Override
-            public void onPageStarted(WebView v, String url, Bitmap f) {
-                ev((v == web ? "page started " : "popup page started ") + url);
-                if (v == cur()) committed = false;
-                loadError = "";
-                progress.setVisibility(View.VISIBLE);
-            }
-
-            @Override
-            public void onPageCommitVisible(WebView v, String url) {
-                ev("visible " + url);
-                v.evaluateJavascript(mpiJs, null);
-                if (v == cur()) committed = true;
-            }
-
-            @Override
-            public void onReceivedError(WebView v, WebResourceRequest r, WebResourceError e) {
-                ev("error " + e.getErrorCode() + " " + e.getDescription() + " main=" + r.isForMainFrame() + " " + r.getUrl());
-                if (r.isForMainFrame()) {
-                    loadError = "Can't load the site (" + e.getDescription() + ").";
-                }
-            }
-
-            @Override
-            public void onReceivedHttpError(WebView v, WebResourceRequest r, WebResourceResponse e) {
-                ev("http " + e.getStatusCode() + " main=" + r.isForMainFrame());
-                if (r.isForMainFrame() && e.getStatusCode() >= 400) {
-                    loadError = "The server replied with HTTP " + e.getStatusCode() + ".";
-                }
-            }
-
-            // The phone doesn't fully trust the site's security certificate. Ask before going on.
-            @Override
-            public void onReceivedSslError(WebView v, SslErrorHandler handler, SslError err) {
-                String host = Uri.parse(err.getUrl()).getHost();
-                ev("SSL error primary=" + err.getPrimaryError() + " untrusted=" + err.hasError(SslError.SSL_UNTRUSTED)
-                        + " idmismatch=" + err.hasError(SslError.SSL_IDMISMATCH)
-                        + " expired=" + err.hasError(SslError.SSL_EXPIRED) + " allowed=" + sslAllowed);
-                boolean ours = host != null && host.endsWith("iemop.ph");
-                String why;
-                switch (err.getPrimaryError()) {
-                    case SslError.SSL_UNTRUSTED:
-                        why = "its certificate issuer isn't trusted by this phone";
-                        break;
-                    case SslError.SSL_EXPIRED:
-                        why = "its certificate has expired";
-                        break;
-                    case SslError.SSL_IDMISMATCH:
-                        why = "its certificate is for a different site name";
-                        break;
-                    case SslError.SSL_NOTYETVALID:
-                        why = "its certificate isn't valid yet";
-                        break;
-                    case SslError.SSL_DATE_INVALID:
-                        why = "its certificate date is invalid (check the phone's date and time)";
-                        break;
-                    default:
-                        why = "its certificate could not be verified";
-                        break;
-                }
-                loadError = "Security certificate problem: " + why + ".";
-                if (!ours) {
-                    handler.cancel();
-                    return;
-                }
-                if (sslAllowed) {
-                    handler.proceed();
-                    return;
-                }
-                if (sslDialogOpen) {
-                    handler.cancel();
-                    return;
-                }
-                // Many sites don't send their intermediate certificate. Desktop browsers fetch it
-                // themselves; do the same here, and only continue if the phone then trusts the chain
-                // and nothing else (name, dates) is wrong.
-                final String whyF = why;
-                final String hostF = host;
-                final X509Certificate leaf = TrustHelper.fromSsl(err.getCertificate());
-                boolean onlyUntrusted = err.hasError(SslError.SSL_UNTRUSTED)
-                        && !err.hasError(SslError.SSL_IDMISMATCH)
-                        && !err.hasError(SslError.SSL_EXPIRED)
-                        && !err.hasError(SslError.SSL_NOTYETVALID)
-                        && !err.hasError(SslError.SSL_DATE_INVALID)
-                        && !err.hasError(SslError.SSL_INVALID);
-                if (leaf != null && onlyUntrusted && !sslChecking) {
-                    sslChecking = true;
-                    new Thread(() -> {
-                        final boolean ok = TrustHelper.verifyWithAia(leaf);
-                        runOnUiThread(() -> {
-                            sslChecking = false;
-                            if (ok) {
-                                sslAllowed = true;
-                                handler.proceed();
-                                h.postDelayed(() -> web.reload(), 400);
-                            } else {
-                                askSslContinue(handler, hostF, whyF);
-                            }
-                        });
-                    }).start();
-                    return;
-                }
-                if (sslChecking) {
-                    handler.cancel();
-                    return;
-                }
-                askSslContinue(handler, host, why);
-            }
-
-            // The site asks for the digital certificate installed on this phone.
-            @Override
-            public void onReceivedClientCertRequest(WebView v, ClientCertRequest req) {
-                String saved = prefs.getString("certAlias", null);
-                ev("client certificate requested by " + req.getHost() + " (saved=" + (saved != null) + ")");
-                if (saved != null) {
-                    useCert(req, saved);
-                    return;
-                }
-                certPicking = true;
-                KeyChain.choosePrivateKeyAlias(MainActivity.this, alias -> {
-                    certPicking = false;
-                    phaseStart = System.currentTimeMillis();
-                    ev("certificate chosen: " + (alias == null ? "none" : "yes"));
-                    if (alias == null) {
-                        loadError = "No digital certificate is installed or selected on this phone."
-                                + " Install your .p12/.pfx certificate first.";
-                        req.ignore();
-                        return;
-                    }
-                    prefs.edit().putString("certAlias", alias).apply();
-                    useCert(req, alias);
-                }, req.getKeyTypes(), req.getPrincipals(), req.getHost(), req.getPort(), null);
-            }
-
-            @Override
-            public void onPageFinished(WebView v, String url) {
-                ev("page finished " + url);
-                v.setTag(0);
-                progress.setVisibility(View.GONE);
-                v.evaluateJavascript(mpiJs, null);
-                CookieManager.getInstance().flush();
-                h.postDelayed(() -> checkInstance(v), 700);
-                if (phase == Phase.READY) h.postDelayed(MainActivity.this::checkSession, 900);
-            }
-        });
-
-        web.setWebChromeClient(new WebChromeClient() {
-            @Override
-            public void onProgressChanged(WebView v, int p) {
-                if (v != cur()) return;
-                progress.setProgress(p);
-                progress.setVisibility(p >= 100 ? View.GONE : View.VISIBLE);
-            }
-
-            // The site opens its main page in a separate window (as on desktop). Give it its own
-            // view on top of this one so the site's own window checks keep working.
-            @Override
-            public boolean onCreateWindow(WebView view, boolean isDialog, boolean isUserGesture, Message resultMsg) {
-                long now = System.currentTimeMillis();
-                popupBurst = (now - lastPopupAt < 2500) ? popupBurst + 1 : 0;
-                lastPopupAt = now;
-                ev("window.open requested (" + popupBurst + ")");
-                if (popupBurst > 4) return false;
-                WebView pop = new WebView(MainActivity.this);
-                configure(pop);
-                webHost.addView(pop, new FrameLayout.LayoutParams(-1, -1));
-                if (screen == Screen.LMP) lmpScreen.bringToFront();
-                popups.add(pop);
-                WebView.WebViewTransport t = (WebView.WebViewTransport) resultMsg.obj;
-                t.setWebView(pop);
-                resultMsg.sendToTarget();
-                show(screen);
-                if (phase != Phase.READY) schedulePoll(1000);
-                return true;
-            }
-
-            @Override
-            public void onCloseWindow(WebView w) {
-                closePopup(w);
-            }
-
-            @Override
-            public void onReceivedTitle(WebView v, String t) {
-                if (v != cur() || screen == Screen.LMP) return;
-                pageTitle = t == null ? "" : t;
-                if (screen == Screen.WEB && getSupportActionBar() != null) {
-                    getSupportActionBar().setTitle(pageTitle.isEmpty() ? "MPI UIP" : pageTitle);
-                }
-            }
-
-            @Override
-            public boolean onShowFileChooser(WebView w, ValueCallback<Uri[]> cb, FileChooserParams p) {
-                if (filePathCb != null) filePathCb.onReceiveValue(null);
-                filePathCb = cb;
-                try {
-                    chooser.launch(p.createIntent());
-                } catch (Exception e) {
-                    filePathCb = null;
-                    return false;
-                }
-                return true;
-            }
-        });
-
-        web.setDownloadListener((url, ua, cd, mime, len) -> {
-            if (url.startsWith("blob:")) {
-                toast("This file can only be saved from the website view.");
-                return;
-            }
-            try {
-                DownloadManager.Request rq = new DownloadManager.Request(Uri.parse(url));
-                String ck = CookieManager.getInstance().getCookie(url);
-                if (ck != null) rq.addRequestHeader("Cookie", ck);
-                rq.addRequestHeader("User-Agent", ua);
-                rq.setMimeType(mime);
-                rq.setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED);
-                String fn = URLUtil.guessFileName(url, cd, mime);
-                rq.setDestinationInExternalPublicDir(Environment.DIRECTORY_DOWNLOADS, fn);
-                DownloadManager dm = (DownloadManager) getSystemService(DOWNLOAD_SERVICE);
-                dm.enqueue(rq);
-                toast("Downloading " + fn);
-            } catch (Exception e) {
-                toast("Download failed");
-            }
-        });
-    }
-
-    private void askSslContinue(final SslErrorHandler handler, String host, String why) {
-        if (sslDialogOpen) {
-            handler.cancel();
-            return;
         }
-        sslDialogOpen = true;
-        ev("showing security warning");
-        new com.google.android.material.dialog.MaterialAlertDialogBuilder(this)
-                .setTitle("Security warning")
-                .setMessage(host + " can't be verified: " + why
-                        + ".\n\nOnly continue if you are on a trusted network and this is your organization's site.")
-                .setCancelable(false)
-                .setPositiveButton("Continue", (d, w) -> {
-                    ev("user tapped Continue on security warning");
-                    sslDialogOpen = false;
-                    sslAllowed = true;
-                    handler.proceed();
-                    h.postDelayed(() -> cur().reload(), 400);
-                })
-                .setNegativeButton("Cancel", (d, w) -> {
-                    sslDialogOpen = false;
-                    handler.cancel();
-                })
-                .show();
-    }
 
-    private void useCert(final ClientCertRequest req, final String alias) {
-        new Thread(() -> {
-            try {
-                PrivateKey key = KeyChain.getPrivateKey(this, alias);
-                X509Certificate[] chain = KeyChain.getCertificateChain(this, alias);
-                ev("certificate key=" + (key != null) + " chain=" + (chain == null ? 0 : chain.length));
-                if (key != null && chain != null) {
-                    req.proceed(key, chain);
-                } else {
-                    prefs.edit().remove("certAlias").apply();
-                    req.ignore();
-                }
-            } catch (Exception e) {
-                prefs.edit().remove("certAlias").apply();
-                req.ignore();
-            }
-        }).start();
-    }
+        public void onCertificateChosen() {
+            phaseStart = System.currentTimeMillis();
+        }
+    };
 
     // ------------------------------------------------------------------ sign-in flow
 
@@ -813,11 +535,11 @@ public class MainActivity extends AppCompatActivity implements SiteBridge {
         cur().evaluateJavascript(mpiJs, null);
         js("__mpi.login(" + JSONObject.quote(u) + "," + JSONObject.quote(p) + ")", o -> {
             if (o == null || !o.optBoolean("ok")) {
-                showLoginForm(loadError.isEmpty()
+                showLoginForm(site.loadError.isEmpty()
                         ? "The sign-in page isn't ready (nothing loaded). Tap Login to retry, or use website login to see what the site shows."
-                        : loadError + " Use website login to pick your certificate.");
+                        : site.loadError + " Use website login to pick your certificate.");
                 String cu = cur().getUrl();
-                if (popups.isEmpty() && (cu == null || cu.equals("about:blank"))) web.loadUrl(BASE);
+                if (!site.hasPopups() && (cu == null || cu.equals("about:blank"))) web.loadUrl(BASE);
                 return;
             }
             phaseStart = System.currentTimeMillis();
@@ -829,9 +551,9 @@ public class MainActivity extends AppCompatActivity implements SiteBridge {
     private void runTest() {
         toast("Testing connection...");
         final String webInfo = "App page: " + (cur().getUrl() == null ? "(nothing loaded)" : cur().getUrl())
-                + "\nWindows open: " + (1 + popups.size())
+                + "\nWindows open: " + site.windowCount()
                 + "\nProgress: " + cur().getProgress() + "%"
-                + (loadError.isEmpty() ? "" : "\n" + loadError);
+                + (site.loadError.isEmpty() ? "" : "\n" + site.loadError);
         new Thread(() -> {
             String msg = TrustHelper.describe(Uri.parse(BASE).getHost()) + "\n" + webInfo
                     + "\n\nEvents:\n" + evText();
@@ -981,7 +703,7 @@ public class MainActivity extends AppCompatActivity implements SiteBridge {
         }
         // Self-repair: reload twice, then start completely fresh once. After that, leave it to the user.
         // never while the security warning is open or the certificate picker is showing
-        if (!login && !inst && secs > 35 && phase == Phase.NEED_LOGIN && autoReloads < 3 && !sslDialogOpen && !sslChecking && !certPicking && hasWindowFocus()) {
+        if (!login && !inst && secs > 35 && phase == Phase.NEED_LOGIN && autoReloads < 3 && !site.sslDialogOpen && !site.sslChecking && !site.certPicking && hasWindowFocus()) {
             autoReloads++;
             reloadSignIn("not ready after " + secs + "s (auto " + autoReloads + "/3)", autoReloads == 3);
         }
@@ -1008,7 +730,7 @@ public class MainActivity extends AppCompatActivity implements SiteBridge {
                 if (app) enterReady();
                 else {
                     if (elapsed > 2500 || login) {
-                        showLoginForm(loadError.isEmpty() ? null : loadError + " Tap Test connection for details.");
+                        showLoginForm(site.loadError.isEmpty() ? null : site.loadError + " Tap Test connection for details.");
                     }
                     updateReadiness(o);
                 }
@@ -1181,12 +903,12 @@ public class MainActivity extends AppCompatActivity implements SiteBridge {
             case 3:
                 if (screen == Screen.LMP || lmpFlow) openLmp();
                 else if (lastPath != null) goPath(lastPath);
-                else if (popups.isEmpty()) cur().reload();
+                else if (!site.hasPopups()) cur().reload();
                 else toast("Open a page from the menu first");
                 return true;
             case 4:
                 show(Screen.WEB);
-                if (popups.isEmpty()) web.loadUrl(BASE);
+                if (!site.hasPopups()) web.loadUrl(BASE);
                 else goPath(new String[]{"Status"});
                 return true;
             case 7:
@@ -1402,10 +1124,10 @@ public class MainActivity extends AppCompatActivity implements SiteBridge {
             getSupportActionBar().setSubtitle(priceNode());
         } else if (getSupportActionBar() != null) {
             if (s == Screen.WEB) {
-                getSupportActionBar().setTitle(pageTitle.isEmpty() ? "MPI UIP" : pageTitle);
+                getSupportActionBar().setTitle(site.pageTitle.isEmpty() ? "MPI UIP" : site.pageTitle);
                 getSupportActionBar().setSubtitle("Website view");
             } else {
-                getSupportActionBar().setTitle(pageTitle.isEmpty() ? "MPI UIP" : pageTitle);
+                getSupportActionBar().setTitle(site.pageTitle.isEmpty() ? "MPI UIP" : site.pageTitle);
                 getSupportActionBar().setSubtitle("Card view");
             }
         }
