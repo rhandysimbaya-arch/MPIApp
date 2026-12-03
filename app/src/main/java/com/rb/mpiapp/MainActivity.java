@@ -227,7 +227,7 @@ public class MainActivity extends AppCompatActivity {
                     finish();
                 } else if (screen == Screen.LMP) {
                     moveTaskToBack(true);
-                } else if (screen == Screen.CARDS || (phase == Phase.READY && prefs.getBoolean("autoLmp", true))) {
+                } else if (screen == Screen.CARDS || (phase == Phase.READY && prefs.getBoolean("autoLmp", true) && !webMode())) {
                     show(screen == Screen.CARDS ? Screen.WEB : Screen.LMP);
                 } else if (cur().canGoBack()) {
                     cur().goBack();
@@ -942,7 +942,7 @@ public class MainActivity extends AppCompatActivity {
         phase = Phase.READY;
         if (!wasReady && prefs.getBoolean("autoLmp", true)) {
             ev("auto-opening DIPC LMPs");
-            show(Screen.LMP);
+            show(homeScreen());
             lmpScreen.showLoading("Signed in. Opening DIPC LMPs...");
             // give the site's main page a moment to build its menus
             h.postDelayed(() -> { if (phase == Phase.READY) openLmp(); }, 2000);
@@ -989,6 +989,7 @@ public class MainActivity extends AppCompatActivity {
         out.setIcon(tinted(R.drawable.ic_logout, Color.WHITE));
         out.setShowAsAction(MenuItem.SHOW_AS_ACTION_ALWAYS);
 
+        m.add(0, 14, 3, "Switch to website view").setShowAsAction(MenuItem.SHOW_AS_ACTION_NEVER);
         m.add(0, 10, 4, "DIPC LMPs").setShowAsAction(MenuItem.SHOW_AS_ACTION_NEVER);
         m.add(0, 12, 5, "Change price node").setShowAsAction(MenuItem.SHOW_AS_ACTION_NEVER);
         MenuItem auto = m.add(0, 13, 6, "Open LMPs after sign-in");
@@ -1007,7 +1008,9 @@ public class MainActivity extends AppCompatActivity {
         MenuItem cards = m.findItem(1);
         MenuItem webi = m.findItem(2);
         if (cards != null) cards.setVisible(screen == Screen.WEB);
-        if (webi != null) webi.setVisible(screen != Screen.WEB);
+        if (webi != null) webi.setVisible(screen != Screen.WEB && !webMode());
+        MenuItem mode = m.findItem(14);
+        if (mode != null) mode.setTitle(webMode() ? "Switch to Android view" : "Switch to website view");
         return super.onPrepareOptionsMenu(m);
     }
 
@@ -1039,6 +1042,17 @@ public class MainActivity extends AppCompatActivity {
                 return true;
             case 10:
                 openLmp();
+                return true;
+            case 14:
+                boolean toWeb = !webMode();
+                prefs.edit().putString("viewMode", toWeb ? "web" : "android").apply();
+                toast(toWeb ? "Website view on \u2014 LMPs still update every minute" : "Android view on");
+                if (phase == Phase.READY) {
+                    if (toWeb) show(Screen.WEB);
+                    else if (lmpRows.isEmpty() && !lmpBusy) openLmp();
+                    else show(Screen.LMP);
+                }
+                invalidateOptionsMenu();
                 return true;
             case 13:
                 boolean on = !prefs.getBoolean("autoLmp", true);
@@ -1077,7 +1091,16 @@ public class MainActivity extends AppCompatActivity {
 
     // ------------------------------------------------------------------ interval end + auto refresh
 
-    private boolean lmpBusy = false, lmpSilent = false;
+    private boolean lmpBusy = false, lmpSilent = false, lmpFlow = false;
+
+    /** User setting: show the site itself instead of the Android LMP screen. */
+    private boolean webMode() {
+        return "web".equals(prefs.getString("viewMode", "android"));
+    }
+
+    private Screen homeScreen() {
+        return webMode() ? Screen.WEB : Screen.LMP;
+    }
     private String lmpTarget = "";
     private long lmpUpdatedAt = 0;
 
@@ -1121,7 +1144,7 @@ public class MainActivity extends AppCompatActivity {
         @Override
         public void run() {
             h.removeCallbacks(this);
-            if (phase == Phase.READY && screen == Screen.LMP && !lmpBusy && !lmpRows.isEmpty()) {
+            if (phase == Phase.READY && (screen == Screen.LMP || (webMode() && screen == Screen.WEB)) && !lmpBusy && !lmpRows.isEmpty()) {
                 ev("auto refresh");
                 lmpBusy = true;
                 lmpSilent = true;
@@ -1142,7 +1165,8 @@ public class MainActivity extends AppCompatActivity {
     private static final String[] LMP_PATH = {"Market Result", "DIPC Output Displays", "DIPC LMPs"};
 
     private void openLmp() {
-        show(Screen.LMP);
+        lmpFlow = true;
+        show(homeScreen());
         lmpBusy = true;
         lmpSilent = false;
         lmpScreen.showLoading("Opening DIPC LMPs...");
@@ -1293,12 +1317,9 @@ public class MainActivity extends AppCompatActivity {
             it.fin = fI >= 0 ? num(r.optString(fI, "")) : Double.NaN;
             it.rtd = rI >= 0 ? num(r.optString(rI, "")) : Double.NaN;
             for (int j = 0; j < r.length(); j++) {
-                if (j == tI || j == nI || j == fI || j == rI) continue;
-                String v = r.optString(j, "").trim().replace("'", "");
-                // keep only informative extras: skip "N"/"No" flags and copies of the final LMP
-                if (v.isEmpty() || hd[j].isEmpty() || v.equalsIgnoreCase("N") || v.equalsIgnoreCase("No")) continue;
-                if (!Double.isNaN(it.fin) && num(v) == it.fin) continue;
-                it.extra.add(new String[]{hd[j], v});
+                if (j == tI || j == nI) continue;
+                String name = hd[j].isEmpty() ? (j == fI ? "Final LMP" : j == rI ? "RTD LMP" : "Col " + (j + 1)) : hd[j];
+                it.cols.put(name, r.optString(j, "").trim().replace("'", ""));
             }
             out.add(it);
         }
@@ -1438,7 +1459,7 @@ public class MainActivity extends AppCompatActivity {
             }
             if (rows != null && rows.length() > 0 && (hasNode || tries >= 12)) {
                 if (!hasNode) ev("filtered rows for " + pendingFilter + " not visible yet");
-                if (screen == Screen.LMP) {
+                if (lmpFlow) {
                     String node = pendingFilter == null ? priceNode() : pendingFilter;
                     pendingFilter = null;
                     List<LmpScreen.Interval> fresh = parseLmp(o, node);
@@ -1458,7 +1479,7 @@ public class MainActivity extends AppCompatActivity {
                 }
             } else if (tries < 20) {
                 h.postDelayed(() -> waitForGrid(tries + 1, token), 1000);
-            } else if (screen == Screen.LMP) {
+            } else if (lmpFlow) {
                 lmpFail("The LMP page opened but its data didn't load.");
             } else {
                 toast("The page opened, but no data table showed up yet. Tap the cards icon once it loads.");
