@@ -216,7 +216,8 @@ public class MainActivity extends AppCompatActivity {
 
     // ------------------------------------------------------------------ helpers
 
-    private int lastProg = -1, stallTicks = 0, stallRetries = 0;
+    private int lastProg = -1, stallTicks = 0, stallRetries = 0, instTries = 0;
+    private boolean committed = false;
     private final Runnable monitor = new Runnable() {
         @Override
         public void run() {
@@ -232,7 +233,7 @@ public class MainActivity extends AppCompatActivity {
                     stallTicks = 0;
                 }
                 lastProg = p;
-                if (stallTicks >= 2 && p < 100) {
+                if (stallTicks >= 2 && p < 100 && !committed) {
                     stallTicks = 0;
                     if (stallRetries < 8) {
                         stallRetries++;
@@ -251,6 +252,38 @@ public class MainActivity extends AppCompatActivity {
             h.postDelayed(this, 4000);
         }
     };
+
+    /** The site refuses to start when it thinks an old session is still open. Clear it. */
+    private void checkInstance(final WebView v) {
+        if (v != cur()) return;
+        js("__mpi.state()", o -> {
+            if (o == null || !o.optBoolean("inst")) return;
+            instTries++;
+            if (instTries <= 2) {
+                ev("site says another session is open - tapping Logoff (" + instTries + ")");
+                js("__mpi.logoff()", r -> {
+                    if (r == null || !r.optBoolean("ok")) {
+                        ev("Logoff link not found");
+                        resetSession();
+                    }
+                });
+            } else {
+                resetSession();
+            }
+        });
+    }
+
+    private void resetSession() {
+        ev("clearing the stuck session and reloading");
+        instTries = 0;
+        closeAllPopups();
+        CookieManager.getInstance().removeAllCookies(ok -> {
+            WebStorage.getInstance().deleteAllData();
+            web.clearCache(false);
+            web.loadUrl("about:blank");
+            h.postDelayed(() -> web.loadUrl(BASE), 400);
+        });
+    }
 
     /** The window the user is looking at: the newest pop-up, or the main view. */
     private WebView cur() {
@@ -368,6 +401,7 @@ public class MainActivity extends AppCompatActivity {
             @Override
             public void onPageStarted(WebView v, String url, Bitmap f) {
                 ev((v == web ? "page started " : "popup page started ") + url);
+                if (v == cur()) committed = false;
                 loadError = "";
                 progress.setVisibility(View.VISIBLE);
             }
@@ -375,6 +409,7 @@ public class MainActivity extends AppCompatActivity {
             @Override
             public void onPageCommitVisible(WebView v, String url) {
                 ev("visible " + url);
+                if (v == cur()) committed = true;
             }
 
             @Override
@@ -500,6 +535,7 @@ public class MainActivity extends AppCompatActivity {
                 progress.setVisibility(View.GONE);
                 v.evaluateJavascript(mpiJs, null);
                 CookieManager.getInstance().flush();
+                h.postDelayed(() -> checkInstance(v), 700);
                 if (phase == Phase.READY) h.postDelayed(MainActivity.this::checkSession, 900);
             }
         });

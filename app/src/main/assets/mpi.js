@@ -78,8 +78,29 @@
         login: !!p,
         app: !p && !onLogon && txt(document).length > 20,
         err: errText(),
+        inst: /another instance of the application/i.test(txt(document)),
         url: location.href
       });
+    },
+
+    // Clicks the site's own "Logoff" link on its "another instance" page.
+    logoff: function () {
+      var ds = docs(), best = null;
+      for (var k = 0; k < ds.length; k++) {
+        var a = ds[k].querySelectorAll('a,button,span,div,td,input[type=button],input[type=submit]');
+        for (var i = 0; i < a.length; i++) {
+          var t = ((a[i].innerText || a[i].value || '') + '').trim();
+          if (/^log\s*off$/i.test(t) && vis(a[i])) {
+            if (!best || a[i].contains(best) === false && best.contains(a[i])) best = a[i];
+          }
+        }
+      }
+      if (!best) return JSON.stringify({ ok: false });
+      var w = best.ownerDocument.defaultView || window;
+      ['mousedown', 'mouseup', 'click'].forEach(function (n) {
+        best.dispatchEvent(new w.MouseEvent(n, { bubbles: true, cancelable: true, view: w }));
+      });
+      return JSON.stringify({ ok: true });
     },
 
     login: function (u, p) {
