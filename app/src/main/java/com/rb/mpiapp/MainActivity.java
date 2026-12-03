@@ -1218,8 +1218,11 @@ public class MainActivity extends AppCompatActivity {
             it.rtd = rI >= 0 ? num(r.optString(rI, "")) : Double.NaN;
             for (int j = 0; j < r.length(); j++) {
                 if (j == tI || j == nI || j == fI || j == rI) continue;
-                String v = r.optString(j, "").trim();
-                if (!v.isEmpty() && !hd[j].isEmpty()) it.extra.add(new String[]{hd[j], v});
+                String v = r.optString(j, "").trim().replace("'", "");
+                // keep only informative extras: skip "N"/"No" flags and copies of the final LMP
+                if (v.isEmpty() || hd[j].isEmpty() || v.equalsIgnoreCase("N") || v.equalsIgnoreCase("No")) continue;
+                if (!Double.isNaN(it.fin) && num(v) == it.fin) continue;
+                it.extra.add(new String[]{hd[j], v});
             }
             out.add(it);
         }

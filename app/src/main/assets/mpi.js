@@ -417,8 +417,35 @@
       return JSON.stringify({ ok: true, items: out.slice(0, 60) });
     },
 
+    // Rows that start with an interval date/time, wherever they live (this site's grid puts
+    // rows in separate tables). The header row is the one naming the columns.
+    scanRows: function () {
+      function c(x) { return ((x && (x.innerText || x.textContent)) || '').replace(/\s+/g, ' ').trim(); }
+      var dt = /\d{1,2}\/\d{1,2}\/\d{4}\s+\d{1,2}:\d{2}/;
+      var ds = docs(), rows = [], heads = [], seen = {};
+      for (var k = 0; k < ds.length; k++) {
+        var trs = ds[k].querySelectorAll('tr');
+        for (var i = 0; i < trs.length; i++) {
+          var tr = trs[i];
+          if (tr.querySelector('tr') || tr.querySelector('input,select') || !vis(tr)) continue;
+          var cells = [].map.call(tr.cells || [], c);
+          if (cells.length < 3) continue;
+          var low = cells.join('|').toLowerCase();
+          if (/final\s*lmp/.test(low) && /node/.test(low) && cells.length > heads.length) { heads = cells; continue; }
+          if (!dt.test(cells[0]) && !dt.test(cells[1] || '')) continue;
+          var key = cells.join('|');
+          if (seen[key]) continue;
+          seen[key] = 1;
+          rows.push(cells);
+        }
+      }
+      return { heads: heads, rows: rows };
+    },
+
     // Data grids: ARIA grids, dojox grids, dgrid, then plain tables.
     grid: function () {
+      var sc = this.scanRows();
+      if (sc.rows.length) return JSON.stringify({ ok: true, heads: sc.heads, rows: sc.rows, total: '', kind: 'scan' });
       function c(x) { return ((x && (x.innerText || x.textContent)) || '').replace(/\s+/g, ' ').trim(); }
       var ds = docs();
       for (var k = 0; k < ds.length; k++) {
