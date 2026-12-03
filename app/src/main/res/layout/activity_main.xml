@@ -135,27 +135,24 @@
                     android:orientation="vertical"
                     android:padding="24dp">
 
-                    <LinearLayout
+                    <ImageView
+                        android:layout_width="match_parent"
+                        android:layout_height="130dp"
+                        android:adjustViewBounds="true"
+                        android:contentDescription="IEMOP"
+                        android:scaleType="fitCenter"
+                        android:src="@drawable/iemop_logo" />
+
+                    <TextView
                         android:layout_width="match_parent"
                         android:layout_height="wrap_content"
-                        android:gravity="center_vertical"
-                        android:orientation="horizontal">
-
-                        <ImageView
-                            android:layout_width="64dp"
-                            android:layout_height="64dp"
-                            android:src="@drawable/ic_logo" />
-
-                        <TextView
-                            android:layout_width="0dp"
-                            android:layout_height="wrap_content"
-                            android:layout_marginStart="12dp"
-                            android:layout_weight="1"
-                            android:text="IEMOP\nMPI UIP"
-                            android:textColor="#1565C0"
-                            android:textSize="15sp"
-                            android:textStyle="bold" />
-                    </LinearLayout>
+                        android:layout_marginTop="10dp"
+                        android:gravity="center"
+                        android:letterSpacing="0.15"
+                        android:text="MPI UIP"
+                        android:textColor="#0F4271"
+                        android:textSize="16sp"
+                        android:textStyle="bold" />
 
                     <ProgressBar
                         android:id="@+id/loginSpinner"
@@ -289,7 +286,7 @@
                             android:gravity="center"
                             android:padding="8dp"
                             android:text="Use website login instead"
-                            android:textColor="#1565C0"
+                            android:textColor="#0F4271"
                             android:textStyle="bold" />
 
                         <TextView
@@ -299,7 +296,7 @@
                             android:gravity="center"
                             android:padding="8dp"
                             android:text="Test connection"
-                            android:textColor="#1565C0" />
+                            android:textColor="#0F4271" />
 
                         <TextView
                             android:id="@+id/tvCert"
@@ -308,7 +305,7 @@
                             android:gravity="center"
                             android:padding="8dp"
                             android:text="Install my digital certificate (.p12 / .pfx)"
-                            android:textColor="#1565C0" />
+                            android:textColor="#0F4271" />
 
                         <TextView
                             android:layout_width="match_parent"

@@ -72,7 +72,7 @@ import java.util.Locale;
 public class MainActivity extends AppCompatActivity {
 
     private static final String BASE = "https://mpiuip.iemop.ph/mpi/logon.do";
-    private static final int BLUE = 0xFF1565C0;
+    private static final int BLUE = 0xFF0F4271;
 
     private enum Screen { WEB, CARDS }
 
@@ -186,6 +186,13 @@ public class MainActivity extends AppCompatActivity {
         setSupportActionBar(toolbar);
         toolbar.setNavigationIcon(tinted(R.drawable.ic_arrow_back, Color.WHITE));
         toolbar.setNavigationOnClickListener(v -> goBack());
+        android.graphics.drawable.Drawable mark = androidx.core.content.ContextCompat.getDrawable(this, R.drawable.iemop_mark_white);
+        if (mark != null) {
+            android.graphics.Bitmap bm = ((android.graphics.drawable.BitmapDrawable) mark).getBitmap();
+            int px = dp(28);
+            toolbar.setLogo(new android.graphics.drawable.BitmapDrawable(getResources(),
+                    android.graphics.Bitmap.createScaledBitmap(bm, px, px, true)));
+        }
 
         setupWebView();
         setupCards();
@@ -803,7 +810,7 @@ public class MainActivity extends AppCompatActivity {
         if (readyBar == null) return;
         pct = Math.max(0, Math.min(100, pct));
         readyBar.setProgress(pct);
-        int col = ready ? Color.parseColor("#2E7D32") : Color.parseColor("#1565C0");
+        int col = ready ? Color.parseColor("#2E7D32") : Color.parseColor("#0F4271");
         readyBar.setProgressTintList(android.content.res.ColorStateList.valueOf(col));
         tvReady.setText(title);
         tvReady.setTextColor(ready ? col : Color.parseColor("#212121"));
