@@ -98,6 +98,7 @@ public class MainActivity extends AppCompatActivity {
     private String loadError = "";
     private boolean sslAllowed = false;
     private boolean sslDialogOpen = false;
+    private boolean sslChecking = false;
     private final CardAdapter cardAdapter = new CardAdapter();
 
     private ValueCallback<Uri[]> filePathCb;
@@ -217,7 +218,7 @@ public class MainActivity extends AppCompatActivity {
     /** Runs a JS expression from mpi.js and hands back the parsed JSON (or null). */
     private void js(String expr, JsCb cb) {
         String code = "(function(){try{return " + expr
-                + "}catch(e){return JSON.stringify({err:String(e)})}})()";
+                + "}catch(e){return JSON.stringify({jsError:String(e)})}})()";
         web.evaluateJavascript(code, raw -> {
             JSONObject o = null;
             try {
@@ -323,23 +324,40 @@ public class MainActivity extends AppCompatActivity {
                     handler.cancel();
                     return;
                 }
-                sslDialogOpen = true;
-                new AlertDialog.Builder(MainActivity.this)
-                        .setTitle("Security warning")
-                        .setMessage(host + " can't be verified: " + why
-                                + ".\n\nOnly continue if you are on a trusted network and this is your organization's site.")
-                        .setCancelable(false)
-                        .setPositiveButton("Continue", (d, w) -> {
-                            sslDialogOpen = false;
-                            sslAllowed = true;
-                            handler.proceed();
-                            h.postDelayed(() -> web.reload(), 400);
-                        })
-                        .setNegativeButton("Cancel", (d, w) -> {
-                            sslDialogOpen = false;
-                            handler.cancel();
-                        })
-                        .show();
+                // Many sites don't send their intermediate certificate. Desktop browsers fetch it
+                // themselves; do the same here, and only continue if the phone then trusts the chain
+                // and nothing else (name, dates) is wrong.
+                final String whyF = why;
+                final String hostF = host;
+                final X509Certificate leaf = TrustHelper.fromSsl(err.getCertificate());
+                boolean onlyUntrusted = err.hasError(SslError.SSL_UNTRUSTED)
+                        && !err.hasError(SslError.SSL_IDMISMATCH)
+                        && !err.hasError(SslError.SSL_EXPIRED)
+                        && !err.hasError(SslError.SSL_NOTYETVALID)
+                        && !err.hasError(SslError.SSL_DATE_INVALID)
+                        && !err.hasError(SslError.SSL_INVALID);
+                if (leaf != null && onlyUntrusted && !sslChecking) {
+                    sslChecking = true;
+                    new Thread(() -> {
+                        final boolean ok = TrustHelper.verifyWithAia(leaf);
+                        runOnUiThread(() -> {
+                            sslChecking = false;
+                            if (ok) {
+                                sslAllowed = true;
+                                handler.proceed();
+                                h.postDelayed(() -> web.reload(), 400);
+                            } else {
+                                askSslContinue(handler, hostF, whyF);
+                            }
+                        });
+                    }).start();
+                    return;
+                }
+                if (sslChecking) {
+                    handler.cancel();
+                    return;
+                }
+                askSslContinue(handler, host, why);
             }
 
             // The site asks for the digital certificate installed on this phone.
@@ -448,6 +466,30 @@ public class MainActivity extends AppCompatActivity {
         });
     }
 
+    private void askSslContinue(final SslErrorHandler handler, String host, String why) {
+        if (sslDialogOpen) {
+            handler.cancel();
+            return;
+        }
+        sslDialogOpen = true;
+        new AlertDialog.Builder(this)
+                .setTitle("Security warning")
+                .setMessage(host + " can't be verified: " + why
+                        + ".\n\nOnly continue if you are on a trusted network and this is your organization's site.")
+                .setCancelable(false)
+                .setPositiveButton("Continue", (d, w) -> {
+                    sslDialogOpen = false;
+                    sslAllowed = true;
+                    handler.proceed();
+                    h.postDelayed(() -> web.reload(), 400);
+                })
+                .setNegativeButton("Cancel", (d, w) -> {
+                    sslDialogOpen = false;
+                    handler.cancel();
+                })
+                .show();
+    }
+
     private void useCert(final ClientCertRequest req, final String alias) {
         new Thread(() -> {
             try {
@@ -530,23 +572,7 @@ public class MainActivity extends AppCompatActivity {
                 + "\nProgress: " + web.getProgress() + "%"
                 + (loadError.isEmpty() ? "" : "\n" + loadError);
         new Thread(() -> {
-            StringBuilder sb = new StringBuilder();
-            long t0 = System.currentTimeMillis();
-            try {
-                java.net.HttpURLConnection c = (java.net.HttpURLConnection) new java.net.URL(BASE).openConnection();
-                c.setConnectTimeout(15000);
-                c.setReadTimeout(15000);
-                c.setInstanceFollowRedirects(false);
-                int code = c.getResponseCode();
-                sb.append("Reached the server: HTTP ").append(code);
-                String loc = c.getHeaderField("Location");
-                if (loc != null) sb.append("\nRedirects to: ").append(loc);
-                c.disconnect();
-            } catch (Exception e) {
-                sb.append(e.getClass().getSimpleName()).append(": ").append(e.getMessage());
-            }
-            sb.append("\n(").append(System.currentTimeMillis() - t0).append(" ms)\n\n").append(webInfo);
-            final String msg = sb.toString();
+            String msg = TrustHelper.describe(Uri.parse(BASE).getHost()) + "\n" + webInfo;
             runOnUiThread(() -> new AlertDialog.Builder(MainActivity.this)
                     .setTitle("Connection test")
                     .setMessage(msg)
@@ -573,7 +599,9 @@ public class MainActivity extends AppCompatActivity {
             if (phase == Phase.CHECK) {
                 if (app) enterReady();
                 else if (login || elapsed > 12000) {
-                    showLoginForm(loadError.isEmpty() ? null : loadError + " Try Login, or use website login.");
+                    showLoginForm(loadError.isEmpty()
+                            ? "The site did not finish loading (" + web.getProgress() + "%). Tap Test connection for details."
+                            : loadError + " Tap Test connection for details.");
                 }
             } else if (phase == Phase.LOGGING_IN) {
                 if (app) {
