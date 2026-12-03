@@ -36,6 +36,7 @@ import android.webkit.WebStorage;
 import android.webkit.WebView;
 import android.webkit.WebViewClient;
 import android.widget.EditText;
+import android.widget.FrameLayout;
 import android.widget.LinearLayout;
 import android.widget.ProgressBar;
 import android.widget.TextView;
@@ -83,6 +84,10 @@ public class MainActivity extends AppCompatActivity {
 
     private Toolbar toolbar;
     private WebView web;
+    private FrameLayout webHost;
+    private final ArrayList<WebView> popups = new ArrayList<>();
+    private long lastPopupAt = 0;
+    private int popupBurst = 0;
     private ProgressBar progress;
     private LinearLayout cardsPanel, loginForm;
     private TextView tvLoginError, tvChecking, cardInfo;
@@ -155,6 +160,7 @@ public class MainActivity extends AppCompatActivity {
 
         toolbar = findViewById(R.id.toolbar);
         web = findViewById(R.id.web);
+        webHost = findViewById(R.id.webHost);
         progress = findViewById(R.id.progress);
         cardsPanel = findViewById(R.id.cardsPanel);
         loginForm = findViewById(R.id.loginForm);
@@ -183,8 +189,8 @@ public class MainActivity extends AppCompatActivity {
                     finish();
                 } else if (screen == Screen.CARDS) {
                     show(Screen.WEB);
-                } else if (web.canGoBack()) {
-                    web.goBack();
+                } else if (cur().canGoBack()) {
+                    cur().goBack();
                 } else {
                     finish();
                 }
@@ -201,11 +207,30 @@ public class MainActivity extends AppCompatActivity {
     @Override
     protected void onDestroy() {
         h.removeCallbacksAndMessages(null);
+        for (WebView w : popups) w.destroy();
         if (web != null) web.destroy();
         super.onDestroy();
     }
 
     // ------------------------------------------------------------------ helpers
+
+    /** The window the user is looking at: the newest pop-up, or the main view. */
+    private WebView cur() {
+        return popups.isEmpty() ? web : popups.get(popups.size() - 1);
+    }
+
+    private void closePopup(WebView w) {
+        if (w != web && popups.remove(w)) {
+            ev("window closed");
+            webHost.removeView(w);
+            w.destroy();
+            show(screen);
+        }
+    }
+
+    private void closeAllPopups() {
+        while (!popups.isEmpty()) closePopup(popups.get(popups.size() - 1));
+    }
 
     private int dp(int v) {
         return Math.round(v * getResources().getDisplayMetrics().density);
@@ -243,14 +268,14 @@ public class MainActivity extends AppCompatActivity {
 
     private void goBack() {
         if (screen == Screen.CARDS) show(Screen.WEB);
-        else if (web.canGoBack()) web.goBack();
+        else if (cur().canGoBack()) cur().goBack();
     }
 
     /** Runs a JS expression from mpi.js and hands back the parsed JSON (or null). */
     private void js(String expr, JsCb cb) {
         String code = "(function(){try{return " + expr
                 + "}catch(e){return JSON.stringify({jsError:String(e)})}})()";
-        web.evaluateJavascript(code, raw -> {
+        cur().evaluateJavascript(code, raw -> {
             JSONObject o = null;
             try {
                 Object v = new JSONTokener(raw == null ? "null" : raw).nextValue();
@@ -264,6 +289,11 @@ public class MainActivity extends AppCompatActivity {
     // ------------------------------------------------------------------ webview
 
     private void setupWebView() {
+        configure(web);
+    }
+
+    /** Applies all settings and handlers to a WebView (the main one or a pop-up window). */
+    private void configure(final WebView web) {
         WebSettings s = web.getSettings();
         s.setJavaScriptEnabled(true);
         s.setDomStorageEnabled(true);
@@ -283,6 +313,7 @@ public class MainActivity extends AppCompatActivity {
             @Override
             public boolean shouldOverrideUrlLoading(WebView v, WebResourceRequest r) {
                 Uri u = r.getUrl();
+                ev("nav " + u);
                 String host = u.getHost();
                 String scheme = u.getScheme();
                 if (host != null && !host.endsWith("iemop.ph")
@@ -432,39 +463,39 @@ public class MainActivity extends AppCompatActivity {
         web.setWebChromeClient(new WebChromeClient() {
             @Override
             public void onProgressChanged(WebView v, int p) {
+                if (v != cur()) return;
                 progress.setProgress(p);
                 progress.setVisibility(p >= 100 ? View.GONE : View.VISIBLE);
             }
 
-            // The site opens its main page in a new window after login. Show it in this view.
+            // The site opens its main page in a separate window (as on desktop). Give it its own
+            // view on top of this one so the site's own window checks keep working.
             @Override
             public boolean onCreateWindow(WebView view, boolean isDialog, boolean isUserGesture, Message resultMsg) {
-                final WebView tmp = new WebView(MainActivity.this);
-                tmp.getSettings().setJavaScriptEnabled(true);
-                tmp.setWebViewClient(new WebViewClient() {
-                    @Override
-                    public boolean shouldOverrideUrlLoading(WebView v, WebResourceRequest r) {
-                        web.loadUrl(r.getUrl().toString());
-                        v.destroy();
-                        return true;
-                    }
-
-                    @Override
-                    public void onPageStarted(WebView v, String url, Bitmap f) {
-                        if (url != null && !url.equals("about:blank")) {
-                            web.loadUrl(url);
-                            v.destroy();
-                        }
-                    }
-                });
+                long now = System.currentTimeMillis();
+                popupBurst = (now - lastPopupAt < 2500) ? popupBurst + 1 : 0;
+                lastPopupAt = now;
+                ev("window.open requested (" + popupBurst + ")");
+                if (popupBurst > 4) return false;
+                WebView pop = new WebView(MainActivity.this);
+                configure(pop);
+                webHost.addView(pop, new FrameLayout.LayoutParams(-1, -1));
+                popups.add(pop);
                 WebView.WebViewTransport t = (WebView.WebViewTransport) resultMsg.obj;
-                t.setWebView(tmp);
+                t.setWebView(pop);
                 resultMsg.sendToTarget();
+                show(screen);
                 return true;
             }
 
             @Override
+            public void onCloseWindow(WebView w) {
+                closePopup(w);
+            }
+
+            @Override
             public void onReceivedTitle(WebView v, String t) {
+                if (v != cur()) return;
                 pageTitle = t == null ? "" : t;
                 if (screen == Screen.WEB && getSupportActionBar() != null) {
                     getSupportActionBar().setTitle(pageTitle.isEmpty() ? "MPI UIP" : pageTitle);
@@ -525,7 +556,7 @@ public class MainActivity extends AppCompatActivity {
                     sslDialogOpen = false;
                     sslAllowed = true;
                     handler.proceed();
-                    h.postDelayed(() -> web.reload(), 400);
+                    h.postDelayed(() -> cur().reload(), 400);
                 })
                 .setNegativeButton("Cancel", (d, w) -> {
                     sslDialogOpen = false;
@@ -603,7 +634,7 @@ public class MainActivity extends AppCompatActivity {
         showChecking("Signing in...");
         phase = Phase.LOGGING_IN;
         phaseStart = System.currentTimeMillis();
-        web.evaluateJavascript(mpiJs, null);
+        cur().evaluateJavascript(mpiJs, null);
         js("__mpi.login(" + JSONObject.quote(u) + "," + JSONObject.quote(p) + ")", o -> {
             if (o == null || !o.optBoolean("ok")) {
                 showLoginForm(loadError.isEmpty()
@@ -620,8 +651,9 @@ public class MainActivity extends AppCompatActivity {
     /** Reports exactly what happens when this phone tries to reach the site. */
     private void runTest() {
         toast("Testing connection...");
-        final String webInfo = "App page: " + (web.getUrl() == null ? "(nothing loaded)" : web.getUrl())
-                + "\nProgress: " + web.getProgress() + "%"
+        final String webInfo = "App page: " + (cur().getUrl() == null ? "(nothing loaded)" : cur().getUrl())
+                + "\nWindows open: " + (1 + popups.size())
+                + "\nProgress: " + cur().getProgress() + "%"
                 + (loadError.isEmpty() ? "" : "\n" + loadError);
         new Thread(() -> {
             String msg = TrustHelper.describe(Uri.parse(BASE).getHost()) + "\n" + webInfo
@@ -653,7 +685,7 @@ public class MainActivity extends AppCompatActivity {
                 if (app) enterReady();
                 else if (login || elapsed > 12000) {
                     showLoginForm(loadError.isEmpty()
-                            ? "The site did not finish loading (" + web.getProgress() + "%). Tap Test connection for details."
+                            ? "The site did not finish loading (" + cur().getProgress() + "%). Tap Test connection for details."
                             : loadError + " Tap Test connection for details.");
                 }
             } else if (phase == Phase.LOGGING_IN) {
@@ -699,6 +731,7 @@ public class MainActivity extends AppCompatActivity {
         showChecking("Signing out...");
         phase = Phase.CHECK;
         phaseStart = System.currentTimeMillis();
+        closeAllPopups();
         web.loadUrl("about:blank");
         h.postDelayed(() -> web.loadUrl(BASE), 300);
         h.postDelayed(this::pollState, 1800);
@@ -747,9 +780,10 @@ public class MainActivity extends AppCompatActivity {
                 show(Screen.WEB);
                 return true;
             case 3:
-                web.reload();
+                cur().reload();
                 return true;
             case 4:
+                closeAllPopups();
                 show(Screen.WEB);
                 web.loadUrl(BASE);
                 return true;
@@ -769,6 +803,7 @@ public class MainActivity extends AppCompatActivity {
     private void show(Screen s) {
         screen = s;
         cardsPanel.setVisibility(s == Screen.CARDS ? View.VISIBLE : View.GONE);
+        if (s == Screen.CARDS) cardsPanel.bringToFront();
         if (getSupportActionBar() != null) {
             if (s == Screen.WEB) {
                 getSupportActionBar().setTitle(pageTitle.isEmpty() ? "MPI UIP" : pageTitle);
@@ -907,7 +942,7 @@ public class MainActivity extends AppCompatActivity {
     }
 
     private void openCards() {
-        web.evaluateJavascript(mpiJs, null);
+        cur().evaluateJavascript(mpiJs, null);
         js("__mpi.table()", o -> {
             JSONArray rows = o == null ? null : o.optJSONArray("rows");
             if (o == null || !o.optBoolean("ok") || rows == null || rows.length() == 0) {
