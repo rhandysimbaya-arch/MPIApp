@@ -167,6 +167,7 @@ function stopAlarm() {
 // ------------------------------------------------------------------ certificates
 
 // The site's security certificate isn't trusted by Windows: ask once per session (like Android).
+const sslWaiting = [];
 app.on('certificate-error', async (event, wc, url, error, cert, callback) => {
   let host = '';
   try { host = new URL(url).hostname; } catch (e) { /* ignore */ }
@@ -174,7 +175,7 @@ app.on('certificate-error', async (event, wc, url, error, cert, callback) => {
   event.preventDefault();
   log('certificate error ' + error + ' for ' + host);
   if (sslAllowed) { callback(true); return; }
-  if (sslDialogOpen) { callback(false); return; }
+  if (sslDialogOpen) { sslWaiting.push(callback); return; } // answered together with the dialog
   if (process.env.MPI_DEBUG_SSL) { sslAllowed = true; log('debug: security warning accepted'); callback(true); return; }
   sslDialogOpen = true;
   const r = await dialog.showMessageBox(win, {
@@ -184,12 +185,11 @@ app.on('certificate-error', async (event, wc, url, error, cert, callback) => {
       + "Only continue if you are on a trusted network and this is your organization's site."
   });
   sslDialogOpen = false;
-  if (r.response === 0) {
-    sslAllowed = true;
-    log('user chose Continue on security warning');
-    callback(true);
-    setTimeout(() => site.cur().reload(), 400);
-  } else callback(false);
+  const ok = r.response === 0;
+  if (ok) { sslAllowed = true; log('user chose Continue on security warning'); }
+  // no page reload here: every reload of the sign-in page makes the site see one more "instance"
+  callback(ok);
+  sslWaiting.splice(0).forEach((cb) => cb(ok));
 });
 
 // The site asks for the digital certificate installed in Windows.

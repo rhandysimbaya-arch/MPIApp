@@ -98,7 +98,7 @@ class SignIn {
     const waiting = this.lastInstAction > Date.now();
     this.lastInstAction = 0;
     this.autoReloads = 0; this.instTries = 0; this.instResets = 0; this.instBusy = false;
-    this.reloadSignIn('user tapped reload', waiting);
+    this.reloadSignIn('user tapped reload', true);
   }
 
   async signOut() {
@@ -150,6 +150,7 @@ class SignIn {
     if (this.phase === 'READY') return;
     await this.h.site.inject();
     const o = await this.h.site.js('__mpi.state()');
+    if (process.env.MPI_DEBUG_FLOW) this.h.log('poll ' + this.phase + ' ' + JSON.stringify(o));
     const app = !!(o && o.app), login = !!(o && o.login), err = (o && o.err) || '';
     const elapsed = Date.now() - this.phaseStart;
     if (this.phase === 'CHECK') {
@@ -160,12 +161,12 @@ class SignIn {
       }
     } else if (this.phase === 'LOGGING_IN') {
       // The site posts the form by reloading the sign-in page, so a reload is expected.
-      const settled = login && this.h.site.progressDone();
+      const settled = login && (this.h.site.progressDone() || elapsed > 8000);
       if (app) this.signedIn();
       else if (settled && err && elapsed > 4000) this.showForm(err);
       else if (elapsed > 45000) {
         this.showForm('Sign-in did not complete. Please sign in again.');
-        this.reloadSignIn('sign-in took too long', false);
+        this.reloadSignIn('sign-in took too long', true);
       } else this.showSigningIn();
     } else if (this.phase === 'WEB_LOGIN' || this.phase === 'NEED_LOGIN') {
       if (this.phase === 'NEED_LOGIN') this.updateReadiness(o);
@@ -214,15 +215,15 @@ class SignIn {
           : 'Almost there. Sign-in unlocks in a moment.');
     }
     // a load that never finishes (the server stopped answering): start it again
-    if (loading && !this.h.busyDialog() && this.loadStart && Date.now() - this.loadStart > 25000 && this.autoReloads < 3) {
+    if (loading && !o && !this.h.busyDialog() && this.loadStart && Date.now() - this.loadStart > 45000 && this.autoReloads < 3) {
       this.autoReloads++;
-      this.reloadSignIn('the page stopped loading after 25s (auto ' + this.autoReloads + '/3)', false);
+      this.reloadSignIn('nothing showed after 45s (auto ' + this.autoReloads + '/3)', true);
       return;
     }
     // self-repair: reload twice, then start completely fresh once
-    if (!login && !inst && secs > 35 && this.phase === 'NEED_LOGIN' && this.autoReloads < 3 && !this.h.busyDialog()) {
+    if (!login && !inst && secs > 60 && this.phase === 'NEED_LOGIN' && this.autoReloads < 3 && !this.h.busyDialog()) {
       this.autoReloads++;
-      this.reloadSignIn('not ready after ' + secs + 's (auto ' + this.autoReloads + '/3)', this.autoReloads === 3);
+      this.reloadSignIn('not ready after ' + secs + 's (auto ' + this.autoReloads + '/3)', true);
     }
   }
 
@@ -240,17 +241,14 @@ class SignIn {
       if (!r || !r.ok) r = await this.h.site.js('__mpi.logoff()');
       if (!r || !r.ok) { this.h.log('Logoff not found'); this.instBusy = false; this.lastInstAction = Date.now(); this.instTries = 2; this.handleInstance(); return; }
       // the site enables its OK button when the old session is logged off; OK goes back to sign-in
-      for (let i = 0; i < 30; i++) {
+      let pressed = false;
+      for (let i = 0; i < 60; i++) {
         await sleep(1000);
         const st = await this.h.site.js('__mpi.state()');
-        if (st && !st.inst) { this.h.log('previous session closed'); this.instBusy = false; this.lastInstAction = Date.now(); return; }
-        const force = i === 29;
-        const a = await this.h.site.js('__mpi.ackLogoff(' + force + ')');
-        if (a && a.ok) {
-          this.h.log('pressed OK after Logoff' + (a.forced ? ' (button was still disabled)' : '') + ' after ' + (i + 1) + 's');
-          this.instBusy = false;
-          this.lastInstAction = Date.now();
-          return;
+        if (st && st.login) { this.h.log('previous session closed after ' + (i + 1) + 's'); this.instBusy = false; this.lastInstAction = Date.now(); return; }
+        if (st && st.inst && !pressed) {
+          const a = await this.h.site.js('__mpi.ackLogoff(false)');
+          if (a && a.ok) { pressed = true; this.h.log('pressed the site\'s OK after ' + (i + 1) + 's'); }
         }
       }
       const d = await this.h.site.js('__mpi.autoDialogs()');

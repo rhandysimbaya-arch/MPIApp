@@ -10,8 +10,9 @@ const BASE = 'https://mpiuip.iemop.ph/mpi/logon.do';
 const PARTITION = 'persist:mpi';
 const mpiJs = fs.readFileSync(path.join(__dirname, 'assets', 'mpi.js'), 'utf8');
 
-// Electron holds page scripts until a loading page finishes. A page waiting on the security
-// warning or a slow server would then never answer, so every call gets a time limit.
+// webContents.executeJavaScript waits until a loading page finishes, and the MPI sign-in page can
+// keep "loading" for a long time even though its form is already usable. So scripts run straight
+// in the page's main frame (which doesn't wait), and every call still gets a time limit.
 function withTimeout(p, ms) {
   return Promise.race([p, new Promise((resolve) => setTimeout(() => resolve(undefined), ms))]);
 }
@@ -54,6 +55,7 @@ class Site {
       };
     });
     wc.on('did-start-loading', () => { this.loadError = ''; });
+    wc.on('dom-ready', () => { this.ev.log('page ready ' + wc.getURL()); this.ev.onPageFinished(wc); });
     wc.on('did-finish-load', () => {
       this.ev.log('page finished ' + wc.getURL());
       wc.executeJavaScript(mpiJs).catch(() => {});
@@ -98,14 +100,20 @@ class Site {
 
   /** Makes sure mpi.js is loaded in the current window. */
   async inject() {
-    try { await withTimeout(this.cur().executeJavaScript(mpiJs), 3000); } catch (e) { /* page busy */ }
+    try { await withTimeout(this._frame().executeJavaScript(mpiJs), 3000); } catch (e) { /* page busy */ }
+  }
+
+  _frame() {
+    const wc = this.cur();
+    try { if (wc.mainFrame && !wc.mainFrame.detached) return wc.mainFrame; } catch (e) { /* no frame yet */ }
+    return wc;
   }
 
   /** Runs an expression from mpi.js in the current window; returns parsed JSON or null. */
   async js(expr) {
-    const code = '(function(){try{return ' + expr + '}catch(e){return JSON.stringify({jsError:String(e)})}})()';
+    const code = mpiJs + '\n;(function(){try{return ' + expr + '}catch(e){return JSON.stringify({jsError:String(e)})}})()';
     try {
-      const raw = await withTimeout(this.cur().executeJavaScript(code, true), 4000);
+      const raw = await withTimeout(this._frame().executeJavaScript(code, true), 4000);
       return typeof raw === 'string' ? JSON.parse(raw) : null;
     } catch (e) {
       return null;
