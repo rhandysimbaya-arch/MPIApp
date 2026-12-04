@@ -374,7 +374,10 @@
         // 2) A filter row under the column header
         var heads = d.querySelectorAll('[role=columnheader],th,td');
         var hd = null;
-        for (var h = 0; h < heads.length; h++) if (vis(heads[h]) && norm(heads[h].innerText) === want) { hd = heads[h]; break; }
+        for (var h = 0; h < heads.length; h++) {
+          var ht = norm(heads[h].innerText || heads[h].textContent);
+          if (vis(heads[h]) && (ht === want || (ht.indexOf(want) === 0 && ht.length <= want.length + 3))) { hd = heads[h]; break; }
+        }
         if (hd) {
           var hr = hd.getBoundingClientRect(), cx = hr.left + hr.width / 2;
           var all = [].filter.call(d.querySelectorAll('input[type=text],input:not([type]),input[type=search]'), vis);
@@ -389,6 +392,25 @@
           if (bestIn) {
             setVal(bestIn, value); press(bestIn);
             return JSON.stringify({ ok: true, how: 'filter row' });
+          }
+        }
+      }
+      // 3) Header text not readable: the InLine filter row has one cell per column, in the
+      //    DIPC LMPs column order, so take the cell at that column's position.
+      var order = ['intervalend', 'pricenode', 'finallmp', 'rtdlmp', 'apflag', 'aplmp', 'secflag', 'seclmp', 'psmflag', 'psmlmp'];
+      var pos = order.indexOf(want);
+      if (pos >= 0) {
+        for (var k2 = 0; k2 < ds.length; k2++) {
+          var cells = [].filter.call(ds[k2].querySelectorAll('th.inlineFilterCell,td.inlineFilterCell'), vis);
+          cells.sort(function (x, y) { return x.getBoundingClientRect().left - y.getBoundingClientRect().left; });
+          // a leading cell without a field (row selector) is not a column
+          while (cells.length > order.length || (cells.length && !cells[0].querySelector('input,select') && cells.length > pos + 1)) cells.shift();
+          if (cells.length > pos) {
+            var box = cells[pos].querySelector('input[type=text],input:not([type]),input[type=search]');
+            if (box) {
+              setVal(box, value); press(box);
+              return JSON.stringify({ ok: true, how: 'filter row cell ' + (pos + 1) + ' of ' + cells.length });
+            }
           }
         }
       }
@@ -461,6 +483,20 @@
         [].some.call(d.querySelectorAll('td,span,label,div'), function (e) {
           if (vis(e) && /^price\s*node$/i.test((e.innerText || '').trim())) { lab = e; return true; }
         });
+        var fc = [].filter.call(d.querySelectorAll('th.inlineFilterCell,td.inlineFilterCell'), vis).map(function (c) {
+          var f = c.querySelector('input,select');
+          return Math.round(c.getBoundingClientRect().left) + (f ? ':' + f.tagName.toLowerCase() : ':-');
+        });
+        if (fc.length) out.push('filter cells: ' + fc.join(' '));
+        var hs = [];
+        [].forEach.call(d.querySelectorAll('th,[role=columnheader],.dgrid-cell,.dojoxGridCell,td'), function (e) {
+          var t = short(e.innerText || e.textContent, 30);
+          if (hs.length < 12 && /lmp|price\s*node|interval/i.test(t) && t.length < 30) {
+            var r = e.getBoundingClientRect();
+            hs.push(e.tagName + '.' + short(String(e.className), 20) + ' "' + t + '" ' + Math.round(r.left) + ',' + Math.round(r.top) + ' ' + Math.round(r.width) + 'x' + Math.round(r.height) + (vis(e) ? '' : ' hidden'));
+          }
+        });
+        if (hs.length) out.push('headers: ' + hs.join(' | '));
         if (lab) out.push('label html: ' + short((lab.parentElement || lab).outerHTML, 400));
       }
       try {
