@@ -179,7 +179,10 @@ final class LmpFetcher {
     }
 
     /** Price Node filter through the grid's InLine filter row (opens it if it is closed). */
-    private void filterNode(int tries, int t) {
+    private void filterNode(int tries, int t) { filterNode(tries, t, 0); }
+
+    /** round: how many times the filter row has been reopened because it closed (the grid redraws after Apply). */
+    private void filterNode(int tries, int t, int round) {
         if (t != token) return;
         final String node = LmpSettings.priceNode(ctx);
         if (tries == 0) progress("Filtering to " + node + "...");
@@ -188,26 +191,26 @@ final class LmpFetcher {
             if (t != token) return;
             JSONArray items = list == null ? null : list.optJSONArray("items");
             if ((items == null || items.length() == 0) && tries < 8) {
-                site.handler().postDelayed(() -> filterNode(tries + 1, t), 1000);
+                site.handler().postDelayed(() -> filterNode(tries + 1, t, round), 1000);
                 return;
             }
             site.js("__mpi.inlineOpen()", open -> {
                 if (t != token) return;
                 if (open != null && open.optBoolean("ok")) {
-                    fillFilter(node, 0, t); // already showing; clicking the funnel would close it
+                    fillFilter(node, 0, t, round); // already showing; clicking the funnel would close it
                     return;
                 }
                 site.log("grid filter buttons: " + (items == null ? "none" : items.toString()));
                 site.js("__mpi.clickFunnel()", o -> {
                     if (t != token) return;
                     site.log("funnel: " + (o == null ? "error" : o.toString()));
-                    site.handler().postDelayed(() -> fillFilter(node, 0, t), 900);
+                    site.handler().postDelayed(() -> fillFilter(node, 0, t, round), 1500);
                 });
             });
         });
     }
 
-    private void fillFilter(String node, int tries, int t) {
+    private void fillFilter(String node, int tries, int t, int round) {
         if (t != token) return;
         site.js("__mpi.fillColumnFilter(\"Price Node\"," + JSONObject.quote(node) + ")", o -> {
             if (t != token) return;
@@ -216,7 +219,10 @@ final class LmpFetcher {
                         + (o.optString("pressed").isEmpty() ? "" : " (" + o.optString("pressed") + ")"));
                 site.handler().postDelayed(() -> readRows(node, 0, t), 2000);
             } else if (tries < 3) {
-                site.handler().postDelayed(() -> fillFilter(node, tries + 1, t), 800);
+                site.handler().postDelayed(() -> fillFilter(node, tries + 1, t, round), 800);
+            } else if (round < 3) {
+                site.log("filter box not ready (round " + (round + 1) + ") - opening the filter row again");
+                site.handler().postDelayed(() -> filterNode(0, t, round + 1), 1500);
             } else {
                 site.log("funnel filter box not found - trying the Price Node dropdown");
                 site.js("__mpi.selectAndApply(\"Price Node\"," + JSONObject.quote(node) + ")", r -> {

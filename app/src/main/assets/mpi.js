@@ -372,19 +372,22 @@
           }
         }
         // 2) A filter row under the column header
-        var heads = d.querySelectorAll('[role=columnheader],th,td');
+        // grid column titles (th) first: the page filter above the grid has a "Price Node" label cell too
         var hd = null;
-        for (var h = 0; h < heads.length; h++) {
-          var ht = norm(heads[h].innerText || heads[h].textContent);
-          if (vis(heads[h]) && (ht === want || (ht.indexOf(want) === 0 && ht.length <= want.length + 3))) { hd = heads[h]; break; }
-        }
+        ['[role=columnheader],th', 'td'].forEach(function (sel) {
+          if (hd) return;
+          var heads = d.querySelectorAll(sel);
+          for (var h = 0; h < heads.length; h++) {
+            if (vis(heads[h]) && norm(heads[h].innerText || heads[h].textContent) === want) { hd = heads[h]; break; }
+          }
+        });
         if (hd) {
           var hr = hd.getBoundingClientRect(), cx = hr.left + hr.width / 2;
           var all = [].filter.call(d.querySelectorAll('input[type=text],input:not([type]),input[type=search]'), vis);
           var bestIn = null, bestDy = 1e9;
           all.forEach(function (x) {
             var r = x.getBoundingClientRect();
-            if (r.left <= cx && r.right >= cx && r.top >= hr.top - 60) {
+            if (r.left <= cx && r.right >= cx && r.top >= hr.top - 4) {
               var dy = Math.abs(r.top - hr.bottom);
               if (dy < bestDy) { bestDy = dy; bestIn = x; }
             }

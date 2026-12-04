@@ -158,25 +158,28 @@ class Fetcher {
       if (l && l.items && l.items.length) break;
       await sleep(1000);
     }
-    // The grid may still be redrawing after Apply and swallow the click, so check and click again.
-    for (let clicks = 0; clicks < 3; clicks++) {
+    // The grid redraws after Apply (closing the InLine filter row), so open the row and fill it in
+    // rounds: if the box vanished before it could be filled, open the row again.
+    for (let round = 0; round < 4; round++) {
       let open = await site.js('__mpi.inlineOpen()');
-      for (let w = 0; w < 4 && !(open && open.ok) && clicks > 0; w++) { await sleep(1000); open = await site.js('__mpi.inlineOpen()'); }
-      this._check(t);
-      if (open && open.ok) break;
-      const f = await site.js('__mpi.clickFunnel()');
-      this.h.log('funnel: ' + JSON.stringify(f));
-      await sleep(1200);
-    }
-    for (let tries = 0; tries <= 3; tries++) {
-      this._check(t);
-      const o = await site.js('__mpi.fillColumnFilter("Price Node",' + JSON.stringify(node) + ')');
-      if (o && o.ok) {
-        this.h.log('price node filter set to ' + node + ' via ' + o.how);
-        await sleep(2000);
-        return;
+      for (let clicks = 0; clicks < 3 && !(open && open.ok); clicks++) {
+        this._check(t);
+        const f = await site.js('__mpi.clickFunnel()');
+        this.h.log('funnel: ' + JSON.stringify(f));
+        for (let w = 0; w < 4 && !(open && open.ok); w++) { await sleep(1000); open = await site.js('__mpi.inlineOpen()'); }
       }
-      await sleep(800);
+      for (let tries = 0; tries <= 3; tries++) {
+        this._check(t);
+        const o = await site.js('__mpi.fillColumnFilter("Price Node",' + JSON.stringify(node) + ')');
+        if (o && o.ok) {
+          this.h.log('price node filter set to ' + node + ' via ' + o.how);
+          await sleep(2000);
+          return;
+        }
+        await sleep(800);
+      }
+      this.h.log('filter box not ready (round ' + (round + 1) + ') - opening the filter row again');
+      await sleep(1500);
     }
     this.h.log('funnel filter box not found - trying the Price Node dropdown');
     const r = await site.js('__mpi.selectAndApply("Price Node",' + JSON.stringify(node) + ')');
