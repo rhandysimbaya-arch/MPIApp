@@ -193,8 +193,12 @@ class SignIn {
       this.readiness(false, 60 + Math.min(30, this.instTries * 10), 'Clearing your previous session...',
         'The site still had an old session open. This takes a few seconds.');
       if (Date.now() - this.lastInstAction > 6000) { this.lastInstAction = Date.now(); this.handleInstance(); }
+    } else if (this.h.busyDialog()) {
+      this.phaseStart = Date.now(); // don't count waiting on the user as the site being stuck
+      this.readiness(false, Math.max(10, this.readyAnim), 'Waiting for the security warning',
+        'Click Continue on the "Security warning" window (or choose your certificate) to go on.');
     } else if (loading) {
-      this.readyAnim = Math.min(this.readyAnim + 2, 80);
+      this.readyAnim = Math.min(Math.max(this.readyAnim, 5) + 2, 80);
       this.readiness(false, this.readyAnim, 'Loading the sign-in page...',
         secs > 25 ? 'The site is slow to respond. Tap here to reload it.'
           : 'Checking the security certificate and loading the sign-in page.');

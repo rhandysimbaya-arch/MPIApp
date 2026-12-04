@@ -175,6 +175,7 @@ app.on('certificate-error', async (event, wc, url, error, cert, callback) => {
   log('certificate error ' + error + ' for ' + host);
   if (sslAllowed) { callback(true); return; }
   if (sslDialogOpen) { callback(false); return; }
+  if (process.env.MPI_DEBUG_SSL) { sslAllowed = true; log('debug: security warning accepted'); callback(true); return; }
   sslDialogOpen = true;
   const r = await dialog.showMessageBox(win, {
     type: 'warning', title: 'Security warning', buttons: ['Continue', 'Cancel'], defaultId: 0, cancelId: 1,
@@ -330,6 +331,7 @@ ipcMain.on('cert-reset', () => {
   site.load(BASE);
 });
 ipcMain.on('test', async () => {
+  toast('Testing connection...');
   const cur = site.cur();
   const page = await site.js('(function(){var d=document;return JSON.stringify({title:d.title,url:location.href,'
     + 'text:(d.body?d.body.innerText:"").replace(/\\s+/g," ").trim().substring(0,500)})})()');
@@ -346,7 +348,21 @@ ipcMain.on('open-external', (e, d) => shell.openExternal(d.url));
 
 // ------------------------------------------------------------------ debug screenshots (developer use only)
 
+function debugFlow() {
+  const dir = process.env.MPI_DEBUG_FLOW;
+  if (!dir) return;
+  const fs = require('fs');
+  let n = 0;
+  const shot = () => ui.webContents.capturePage().then((img) => fs.writeFileSync(path.join(dir, 'flow-' + String(n++).padStart(2, '0') + '.png'), img.toPNG()));
+  const iv = setInterval(shot, 3000);
+  const login = setInterval(() => {
+    if (signIn.formReady && signIn.phase === 'NEED_LOGIN') { clearInterval(login); signIn.login('tester', 'secret'); }
+  }, 1000);
+  setTimeout(() => { clearInterval(iv); clearInterval(login); fs.writeFileSync(path.join(dir, 'events.txt'), events.join('\n')); app.quit(); }, +(process.env.MPI_DEBUG_SECS || 45) * 1000);
+}
+
 function debugShots() {
+  debugFlow();
   const dir = process.env.MPI_DEBUG;
   if (!dir) return;
   const fs = require('fs');

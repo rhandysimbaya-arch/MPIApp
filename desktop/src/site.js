@@ -10,6 +10,12 @@ const BASE = 'https://mpiuip.iemop.ph/mpi/logon.do';
 const PARTITION = 'persist:mpi';
 const mpiJs = fs.readFileSync(path.join(__dirname, 'assets', 'mpi.js'), 'utf8');
 
+// Electron holds page scripts until a loading page finishes. A page waiting on the security
+// warning or a slow server would then never answer, so every call gets a time limit.
+function withTimeout(p, ms) {
+  return Promise.race([p, new Promise((resolve) => setTimeout(() => resolve(undefined), ms))]);
+}
+
 class Site {
   constructor(win, events) {
     this.win = win;
@@ -90,14 +96,14 @@ class Site {
 
   /** Makes sure mpi.js is loaded in the current window. */
   async inject() {
-    try { await this.cur().executeJavaScript(mpiJs); } catch (e) { /* page busy */ }
+    try { await withTimeout(this.cur().executeJavaScript(mpiJs), 3000); } catch (e) { /* page busy */ }
   }
 
   /** Runs an expression from mpi.js in the current window; returns parsed JSON or null. */
   async js(expr) {
     const code = '(function(){try{return ' + expr + '}catch(e){return JSON.stringify({jsError:String(e)})}})()';
     try {
-      const raw = await this.cur().executeJavaScript(code, true);
+      const raw = await withTimeout(this.cur().executeJavaScript(code, true), 4000);
       return typeof raw === 'string' ? JSON.parse(raw) : null;
     } catch (e) {
       return null;
