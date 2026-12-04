@@ -1,0 +1,255 @@
+'use strict';
+// Getting signed in to MPI and staying signed in (port of SignInFlow): waits for the site's
+// sign-in form, signs in, clears the site's "another session is open" page, repairs a stuck page,
+// notices when the session ends, and signs out.
+const { session } = require('electron');
+const { BASE, PARTITION } = require('./site');
+
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+class SignIn {
+  /** host: { site, log, toast, panel(state), onSignedIn(first), onSignedOut(), showWebsite() } */
+  constructor(host) {
+    this.h = host;
+    this.phase = 'CHECK';
+    this.phaseStart = Date.now();
+    this.signPct = 0; this.readyAnim = 0;
+    this.autoReloads = 0; this.instTries = 0; this.instResets = 0; this.lastInstAction = 0;
+    this.formReady = false;
+    this.timer = null;
+  }
+
+  ready() { return this.phase === 'READY'; }
+  secs() { return Math.floor((Date.now() - this.phaseStart) / 1000); }
+
+  start() {
+    this.phase = 'CHECK';
+    this.phaseStart = Date.now();
+    this.h.site.load(BASE);
+    this.schedule(1200);
+  }
+
+  stop() { clearTimeout(this.timer); }
+
+  schedule(ms) {
+    clearTimeout(this.timer);
+    this.timer = setTimeout(() => this.poll(), ms);
+  }
+
+  // ------------------------------------------------------------------ what the login card shows
+
+  readiness(ready, pct, title, hint) {
+    this.formReady = ready;
+    this.h.panel({ state: 'form', ready, pct: Math.max(0, Math.min(100, Math.round(pct))), title, hint,
+      tap: !ready && /tap here/i.test(hint) });
+  }
+
+  showForm(msg) {
+    if (this.phase === 'READY') this.h.onSignedOut();
+    const wasLoggingIn = this.phase === 'LOGGING_IN';
+    if (this.phase !== 'NEED_LOGIN') {
+      this.readyAnim = 0;
+      this.readiness(false, 20, 'Connecting to MPI...', 'Please wait. Sign-in unlocks when the site is ready.');
+    }
+    this.phase = 'NEED_LOGIN';
+    this.schedule(300);
+    if (msg) {
+      this.h.log('login note: ' + msg);
+      if (wasLoggingIn) this.h.toast(msg);
+    }
+  }
+
+  showSigningIn() {
+    const loading = !this.h.site.progressDone();
+    this.signPct = Math.min(95, this.signPct + (loading ? 3 : 2));
+    this.readiness(false, this.signPct, 'Signing in...',
+      this.secs() > 20 ? 'Still signing in. The MPI site is slow to respond.'
+        : "Verifying your username and password with MPI. The page may reload — that's normal.");
+  }
+
+  // ------------------------------------------------------------------ user actions
+
+  async login(user, pass) {
+    if (!this.formReady) { this.h.toast("Please wait — the site isn't ready for sign-in yet"); return; }
+    if (!user || !pass) { this.h.toast('Enter your username and password.'); return; }
+    this.phase = 'LOGGING_IN';
+    this.signPct = 5;
+    this.phaseStart = Date.now();
+    this.showSigningIn();
+    await this.h.site.inject();
+    const o = await this.h.site.js('__mpi.login(' + JSON.stringify(user) + ',' + JSON.stringify(pass) + ')');
+    if (!o || !o.ok) {
+      this.showForm('The sign-in page isn\'t ready yet. Try again in a moment.');
+      return;
+    }
+    this.phaseStart = Date.now();
+    this.schedule(1000);
+  }
+
+  useWebLogin() {
+    this.phase = 'WEB_LOGIN';
+    this.phaseStart = Date.now();
+    this.h.showWebsite();
+    this.schedule(1000);
+  }
+
+  reloadTapped() {
+    const waiting = this.lastInstAction > Date.now();
+    this.lastInstAction = 0;
+    this.reloadSignIn('user tapped reload', waiting);
+  }
+
+  async signOut() {
+    this.h.panel({ state: 'checking', text: 'Signing out...' });
+    const o = await this.h.site.js('__mpi.logoff()');
+    this.h.log('site logoff ' + (o && o.ok ? 'clicked' : 'not found'));
+    await sleep(2000);
+    this.h.onSignedOut();
+    await this.clearSiteData();
+    this.phase = 'CHECK';
+    this.phaseStart = Date.now();
+    this.h.site.closeAllPopups();
+    this.h.site.load(BASE);
+    this.schedule(1800);
+  }
+
+  async clearSiteData() {
+    try { await session.fromPartition(PARTITION).clearStorageData(); } catch (e) { /* ignore */ }
+    try { await session.fromPartition(PARTITION).clearCache(); } catch (e) { /* ignore */ }
+  }
+
+  // ------------------------------------------------------------------ page events
+
+  onWindowOpened() { if (this.phase !== 'READY') this.schedule(1000); }
+
+  onPageFinished(wc) {
+    setTimeout(() => this.checkInstance(wc), 700);
+    if (this.phase === 'READY') setTimeout(() => this.checkSession(), 900);
+  }
+
+  async checkInstance(wc) {
+    if (wc !== this.h.site.cur()) return;
+    const o = await this.h.site.js('__mpi.state()');
+    if (!o || !o.inst) return;
+    if (Date.now() - this.lastInstAction < 3000) return;
+    this.lastInstAction = Date.now();
+    this.handleInstance();
+  }
+
+  async checkSession() {
+    if (this.phase !== 'READY') return;
+    const o = await this.h.site.js('__mpi.state()');
+    if (this.phase === 'READY' && o && o.login) this.showForm('Your session ended. Please sign in again.');
+  }
+
+  // ------------------------------------------------------------------ polling
+
+  async poll() {
+    if (this.phase === 'READY') return;
+    await this.h.site.inject();
+    const o = await this.h.site.js('__mpi.state()');
+    const app = !!(o && o.app), login = !!(o && o.login), err = (o && o.err) || '';
+    const elapsed = Date.now() - this.phaseStart;
+    if (this.phase === 'CHECK') {
+      if (app) this.signedIn();
+      else {
+        if (elapsed > 2500 || login) this.showForm(this.h.site.loadError);
+        this.updateReadiness(o);
+      }
+    } else if (this.phase === 'LOGGING_IN') {
+      // The site posts the form by reloading the sign-in page, so a reload is expected.
+      const settled = login && this.h.site.progressDone();
+      if (app) this.signedIn();
+      else if (settled && err && elapsed > 4000) this.showForm(err);
+      else if (elapsed > 45000) {
+        this.showForm('Sign-in did not complete. Please sign in again.');
+        this.reloadSignIn('sign-in took too long', false);
+      } else this.showSigningIn();
+    } else if (this.phase === 'WEB_LOGIN' || this.phase === 'NEED_LOGIN') {
+      if (this.phase === 'NEED_LOGIN') this.updateReadiness(o);
+      if (app) { this.h.log('main page detected - showing it'); this.signedIn(); }
+    }
+    if (this.phase !== 'READY') this.schedule(1500);
+  }
+
+  signedIn() {
+    const first = this.phase !== 'READY';
+    this.phase = 'READY';
+    this.h.onSignedIn(first);
+  }
+
+  updateReadiness(o) {
+    const login = !!(o && o.login), inst = !!(o && o.inst);
+    const loading = !this.h.site.progressDone();
+    const secs = this.secs();
+    if (login) {
+      if (!this.formReady) this.h.log('sign-in form ready');
+      this.readiness(true, 100, 'Ready — you can sign in now', 'Enter your MPI username and password, then click Login.');
+      this.autoReloads = 0; this.instTries = 0; this.instResets = 0;
+    } else if (inst && this.lastInstAction > Date.now()) {
+      this.readiness(false, 90, 'The site still sees another MPI session',
+        'Sign out of MPI on your phone or other device, then tap here to try again.');
+    } else if (inst) {
+      this.readiness(false, 60 + Math.min(30, this.instTries * 10), 'Clearing your previous session...',
+        'The site still had an old session open. This takes a few seconds.');
+      if (Date.now() - this.lastInstAction > 6000) { this.lastInstAction = Date.now(); this.handleInstance(); }
+    } else if (loading) {
+      this.readyAnim = Math.min(this.readyAnim + 2, 80);
+      this.readiness(false, this.readyAnim, 'Loading the sign-in page...',
+        secs > 25 ? 'The site is slow to respond. Tap here to reload it.'
+          : 'Checking the security certificate and loading the sign-in page.');
+    } else {
+      this.readiness(false, 92, 'Waiting for the sign-in form...',
+        secs > 25 ? "The page loaded but the sign-in form hasn't appeared. Tap here to reload it."
+          : 'Almost there. Sign-in unlocks in a moment.');
+    }
+    // self-repair: reload twice, then start completely fresh once
+    if (!login && !inst && secs > 35 && this.phase === 'NEED_LOGIN' && this.autoReloads < 3 && !this.h.busyDialog()) {
+      this.autoReloads++;
+      this.reloadSignIn('not ready after ' + secs + 's (auto ' + this.autoReloads + '/3)', this.autoReloads === 3);
+    }
+  }
+
+  // ------------------------------------------------------------------ repairs
+
+  async handleInstance() {
+    this.instTries++;
+    if (this.instTries <= 2) {
+      this.h.log('site says another session is open - clicking Logoff (' + this.instTries + ')');
+      const r = await this.h.site.js('__mpi.logoff()');
+      if (!r || !r.ok) { this.h.log('Logoff link not found'); this.resetSession(); }
+    } else if (this.instResets < 3) {
+      this.instResets++;
+      this.resetSession();
+    } else {
+      this.readiness(false, 90, 'The site still sees another MPI session',
+        'Sign out of MPI on your phone or other device, then tap here to try again.');
+      this.instResets = 0; this.instTries = 0;
+      this.lastInstAction = Date.now() + 60000;
+    }
+  }
+
+  async resetSession() {
+    this.h.log('clearing the stuck session and reloading');
+    this.instTries = 0;
+    this.lastInstAction = Date.now();
+    this.phaseStart = Date.now();
+    this.h.site.closeAllPopups();
+    await this.clearSiteData();
+    this.h.site.load('about:blank');
+    setTimeout(() => this.h.site.load(BASE), 400);
+  }
+
+  async reloadSignIn(why, deep) {
+    this.h.log('reloading sign-in page: ' + why + (deep ? ' (clearing old session data)' : ''));
+    this.readyAnim = 0;
+    this.phaseStart = Date.now();
+    this.h.site.closeAllPopups();
+    this.readiness(false, 0, 'Loading the sign-in page...',
+      deep ? 'Clearing old session data and starting fresh...' : 'The site was stuck. Reloading it for you...');
+    if (deep) await this.clearSiteData();
+    this.h.site.load(BASE);
+  }
+}
+
+module.exports = { SignIn };

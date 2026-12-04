@@ -1,0 +1,184 @@
+'use strict';
+// Gets DIPC LMP rows out of the MPI website, step by step (port of LmpFetcher):
+// menu (Market Result > DIPC Output Displays > DIPC LMPs) -> check the right page opened ->
+// set Interval End and Apply -> filter Price Node with the grid's InLine filter -> read the rows.
+// Each run has a token; starting a new run cancels the old one.
+const settings = require('./settings');
+const parser = require('./parser');
+
+const LMP_PATH = ['Market Result', 'DIPC Output Displays', 'DIPC LMPs'];
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+class Cancelled extends Error {}
+
+class Fetcher {
+  /** host: { site, log, progress(msg), rows(node, rows), failed(msg, silent) } */
+  constructor(host) {
+    this.h = host;
+    this.token = 0;
+    this.busy = false;
+    this.silent = false;
+    this.target = '';
+  }
+
+  cancel() { this.token++; this.busy = false; }
+
+  open() { this._run(false); }      // visible run
+  refresh() { this._run(true); }    // background refresh every minute
+
+  /** Plain menu navigation for other pages (e.g. Status). Cancels any LMP run. */
+  async navigate(path) {
+    this.busy = false;
+    const t = ++this.token;
+    try { await this._walk(path, t, 1500); return null; } catch (e) { return e instanceof Cancelled ? null : e.message; }
+  }
+
+  _check(t) { if (t !== this.token) throw new Cancelled(); }
+  _progress(msg) { if (!this.silent) this.h.progress(msg); }
+
+  async _run(quiet) {
+    this.busy = true;
+    this.silent = quiet;
+    const t = ++this.token;
+    const site = this.h.site;
+    try {
+      await site.inject();
+      const here = await site.js('__mpi.isLmpPage()');
+      this._check(t);
+      if (here && here.ok) {
+        if (!quiet) this.h.log('already on DIPC LMPs');
+      } else {
+        await this._openPage(t);
+      }
+      await this._intervalEnd(t);
+      const node = settings.priceNode();
+      await this._filterNode(node, t);
+      const rows = await this._readRows(node, t);
+      this.busy = false;
+      this.silent = false;
+      this.h.rows(node, rows);
+    } catch (e) {
+      if (e instanceof Cancelled) return;
+      const wasSilent = this.silent;
+      this.busy = false;
+      this.silent = false;
+      this.h.failed(e.message, wasSilent);
+    }
+  }
+
+  /** Opens DIPC LMPs through the menu and checks it really opened; retries slower if not. */
+  async _openPage(t) {
+    for (let attempt = 0; attempt < 4; attempt++) {
+      const delay = 1500 + attempt * 1000;
+      if (attempt > 0) {
+        this.h.log('not on DIPC LMPs - opening the menu again, attempt ' + (attempt + 1));
+        this._progress('Reopening DIPC LMPs (try ' + (attempt + 1) + ')...');
+      }
+      await this._walk(LMP_PATH, t, delay);
+      await sleep(2000);
+      for (let i = 0; i < 5; i++) {
+        this._check(t);
+        await this.h.site.inject();
+        const o = await this.h.site.js('__mpi.isLmpPage()');
+        if (o && o.ok) return;
+        await sleep(1500);
+      }
+    }
+    throw new Error("Couldn't open the DIPC LMPs page. The site opened a different display.");
+  }
+
+  /** Clicks one menu label at a time, retrying while the site builds its menus. */
+  async _walk(path, t, delay) {
+    for (const label of path) {
+      let ok = false;
+      for (let tries = 0; tries <= 25 && !ok; tries++) {
+        this._check(t);
+        await this.h.site.inject();
+        const o = await this.h.site.js('__mpi.clickText(' + JSON.stringify(label) + ')');
+        this._check(t);
+        if (o && o.ok) ok = true;
+        else await sleep(1000);
+      }
+      if (!ok) {
+        this.h.log('menu item not found: ' + label);
+        throw new Error('Couldn\'t find "' + label + '" on the MPI site.');
+      }
+      this.h.log('menu: ' + label);
+      this._progress('Opening ' + label + '...');
+      await sleep(delay);
+    }
+    this.h.log('opened ' + path[path.length - 1]);
+  }
+
+  async _intervalEnd(t) {
+    const want = settings.targetIntervalEnd();
+    this.target = want;
+    this._progress('Setting Interval End to ' + want + '...');
+    for (let tries = 0; tries <= 5; tries++) {
+      this._check(t);
+      await this.h.site.inject();
+      const o = await this.h.site.js('__mpi.setIntervalEnd(' + JSON.stringify(want) + ')');
+      this._check(t);
+      if (o && o.ok) {
+        this.h.log('interval end ' + o.before + ' -> ' + o.now + (o.applied ? ' (applied)' : ' (no Apply button)'));
+        await sleep(3500); // the page reloads its grid after Apply
+        return;
+      }
+      await sleep(1000);
+    }
+    this.h.log('Interval End box not found');
+  }
+
+  /** Price Node filter through the grid's InLine filter row (opens it if it is closed). */
+  async _filterNode(node, t) {
+    this._progress('Filtering to ' + node + '...');
+    const site = this.h.site;
+    for (let tries = 0; tries < 8; tries++) {
+      this._check(t);
+      await site.inject();
+      const l = await site.js('__mpi.filterButtons()');
+      if (l && l.items && l.items.length) break;
+      await sleep(1000);
+    }
+    const open = await site.js('__mpi.inlineOpen()');
+    this._check(t);
+    if (!(open && open.ok)) {
+      const f = await site.js('__mpi.clickFunnel()');
+      this.h.log('funnel: ' + JSON.stringify(f));
+      await sleep(900);
+    }
+    for (let tries = 0; tries <= 3; tries++) {
+      this._check(t);
+      const o = await site.js('__mpi.fillColumnFilter("Price Node",' + JSON.stringify(node) + ')');
+      if (o && o.ok) {
+        this.h.log('price node filter set to ' + node + ' via ' + o.how);
+        await sleep(2000);
+        return;
+      }
+      await sleep(800);
+    }
+    this.h.log('funnel filter box not found - trying the Price Node dropdown');
+    const r = await site.js('__mpi.selectAndApply("Price Node",' + JSON.stringify(node) + ')');
+    this.h.log('dropdown: ' + JSON.stringify(r));
+    await sleep(2000);
+  }
+
+  /** Waits until the grid shows the node's rows. */
+  async _readRows(node, t) {
+    for (let tries = 0; tries <= 20; tries++) {
+      this._check(t);
+      await this.h.site.inject();
+      const o = await this.h.site.js('__mpi.grid(' + JSON.stringify(node) + ')');
+      this._check(t);
+      const has = parser.mentions(o, node);
+      if (o && o.rows && o.rows.length && (has || tries >= 12)) {
+        const rows = parser.parse(o, node);
+        if (!rows.length) throw new Error('No LMP rows for ' + node + " were found on the page. The Price Node filter didn't apply.");
+        return rows;
+      }
+      await sleep(1000);
+    }
+    throw new Error("The LMP page opened but its data didn't load.");
+  }
+}
+
+module.exports = { Fetcher, LMP_PATH };

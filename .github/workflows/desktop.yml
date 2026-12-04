@@ -1,0 +1,61 @@
+name: Build Windows desktop app
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "desktop/**"
+      - "app/src/main/assets/mpi.js"
+      - ".github/workflows/desktop.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: bash
+        working-directory: desktop
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+
+      - name: Use the same page script as the Android app
+        run: cp ../app/src/main/assets/mpi.js src/assets/mpi.js
+
+      - name: Set version from the build number
+        run: npm pkg set version="1.0.${{ github.run_number }}"
+
+      - name: Install
+        run: npm install --no-audit --no-fund
+
+      - name: Build installer and portable .exe
+        env:
+          CSC_IDENTITY_AUTO_DISCOVERY: "false"
+        run: |
+          set -o pipefail
+          npm run dist 2>&1 | tee build.log
+          ls -la dist
+
+      - name: Publish build log when the build fails
+        if: failure()
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh release delete desktop-build-log --yes --cleanup-tag || true
+          gh release create desktop-build-log build.log --prerelease --title "Last failed desktop build log" --notes "Output of the last failed desktop build."
+
+      - name: Publish to release "desktop-latest"
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh release delete desktop-latest --yes --cleanup-tag || true
+          gh release create desktop-latest dist/MPI-UIP-Setup.exe dist/MPI-UIP-Portable.exe \
+            --title "MPI UIP desktop (Windows) - build ${{ github.run_number }}" \
+            --notes "MPI-UIP-Setup.exe installs MPI UIP with Start menu and desktop shortcuts. MPI-UIP-Portable.exe runs without installing."

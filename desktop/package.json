@@ -1,0 +1,32 @@
+{
+  "name": "mpi-uip-desktop",
+  "productName": "MPI UIP",
+  "version": "1.0.0",
+  "description": "IEMOP MPI UIP desktop app: DIPC LMPs, price alerts and the MPI website",
+  "author": "SOCOTECO-I",
+  "main": "src/main.js",
+  "scripts": {
+    "start": "electron .",
+    "dist": "electron-builder --win nsis portable --x64 --publish never"
+  },
+  "devDependencies": {
+    "electron": "^31.7.0",
+    "electron-builder": "^24.13.3"
+  },
+  "build": {
+    "appId": "com.rb.mpiuip.desktop",
+    "productName": "MPI UIP",
+    "directories": { "output": "dist", "buildResources": "build" },
+    "files": ["src/**/*", "package.json"],
+    "win": { "icon": "build/icon.ico", "target": ["nsis", "portable"] },
+    "nsis": {
+      "oneClick": false,
+      "allowToChangeInstallationDirectory": true,
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true,
+      "shortcutName": "MPI UIP",
+      "artifactName": "MPI-UIP-Setup.exe"
+    },
+    "portable": { "artifactName": "MPI-UIP-Portable.exe" }
+  }
+}

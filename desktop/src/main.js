@@ -1,0 +1,379 @@
+'use strict';
+// MPI UIP desktop. One window with two layers:
+//  - the MPI website (Site) laid out at full size underneath, and
+//  - the app's own screen on top (login card, LMP dashboard, menus, alarm).
+// "Website view" shrinks the app's layer to its toolbar so the site shows.
+const { app, BrowserWindow, BrowserView, ipcMain, Menu, Notification, dialog, powerSaveBlocker, shell } = require('electron');
+const path = require('path');
+
+const store = require('./store');
+const settings = require('./settings');
+const alerts = require('./alerts');
+const { Site, BASE } = require('./site');
+const { SignIn } = require('./signin');
+const { Fetcher, LMP_PATH } = require('./fetcher');
+
+// the alarm tone must be able to start on its own, without a click
+app.commandLine.appendSwitch('autoplay-policy', 'no-user-gesture-required');
+
+const TOOLBAR = 60; // height of the app's toolbar in px
+const ICON = path.join(__dirname, 'assets', 'icon.png');
+
+let win, ui, site, signIn, fetcher;
+let mode = 'login';            // 'login' | 'lmp' | 'web'
+let expanded = false;          // app layer temporarily full-size in website view (menus, dialogs)
+let lmpFlow = false, lmpRows = [], lmpUpdatedAt = 0, lastPath = null;
+let ticker = null, keepAwakeId = null, alarmOn = false;
+let sslAllowed = false, sslDialogOpen = false, certPicking = false;
+const events = [];
+
+// ------------------------------------------------------------------ helpers
+
+function log(msg) {
+  const t = new Date().toTimeString().slice(0, 8);
+  events.push(t + ' ' + msg);
+  while (events.length > 40) events.shift();
+}
+
+function send(ch, data) {
+  if (ui && !ui.webContents.isDestroyed()) ui.webContents.send(ch, data);
+}
+
+function toast(msg) { send('toast', { msg }); }
+
+function layout() {
+  if (!win || win.isDestroyed()) return;
+  const [w, h] = win.getContentSize();
+  const below = { x: 0, y: TOOLBAR, width: w, height: Math.max(0, h - TOOLBAR) };
+  site.setBounds(below);
+  const full = mode !== 'web' || expanded || alarmOn;
+  ui.setBounds(full ? { x: 0, y: 0, width: w, height: h } : { x: 0, y: 0, width: w, height: TOOLBAR });
+  win.setTopBrowserView(ui); // the app's layer stays above the site windows
+}
+
+function setMode(m) {
+  mode = m;
+  send('mode', { mode: m, node: settings.priceNode(), webMode: settings.webMode() });
+  layout();
+}
+
+function homeMode() { return settings.webMode() ? 'web' : 'lmp'; }
+
+function menuState() {
+  send('menu-state', {
+    webMode: settings.webMode(),
+    autoLmp: store.get('autoLmp', true),
+    keepOn: store.get('keepOn', false),
+    signedIn: !!(signIn && signIn.ready()),
+    node: settings.priceNode(),
+    nodes: settings.nodeList(),
+    defaultNode: settings.DEFAULT_NODE,
+    alerts: alerts.cfg(),
+    columns: alerts.LMP_COLUMNS
+  });
+}
+
+function applyKeepOn() {
+  const on = store.get('keepOn', false);
+  if (on && keepAwakeId === null) keepAwakeId = powerSaveBlocker.start('prevent-display-sleep');
+  if (!on && keepAwakeId !== null) { powerSaveBlocker.stop(keepAwakeId); keepAwakeId = null; }
+}
+
+const fmtClock = (ms) => new Date(ms - (ms % 60000)).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' });
+
+// ------------------------------------------------------------------ LMP data
+
+function openLmp() {
+  lmpFlow = true;
+  lastPath = LMP_PATH;
+  setMode(homeMode());
+  send('lmp-loading', { msg: 'Opening DIPC LMPs...' });
+  fetcher.open();
+  scheduleTick();
+}
+
+function scheduleTick() {
+  clearTimeout(ticker);
+  ticker = setTimeout(tick, settings.msToNextMinute());
+}
+
+/** Every whole minute while LMPs are showing: move Interval End forward and re-read. */
+function tick() {
+  if (signIn.ready() && lmpFlow && !fetcher.busy && lmpRows.length) {
+    log('auto refresh');
+    send('lmp-info', { text: 'Updating…  Interval End ' + settings.targetIntervalEnd() });
+    fetcher.refresh();
+  }
+  scheduleTick();
+}
+
+function onRows(node, rows) {
+  lmpRows = rows;
+  lmpUpdatedAt = Date.now();
+  send('lmp-data', {
+    node, rows,
+    info: 'Interval End ' + fetcher.target + '  •  Updated ' + fmtClock(lmpUpdatedAt) + '  •  auto every minute'
+  });
+  const a = alerts.check(node, rows);
+  if (a) ring(a.title, a.text);
+}
+
+async function onFail(msg, silent) {
+  if (silent && lmpRows.length) {
+    log('auto refresh failed: ' + msg);
+    send('lmp-info', { text: 'Update failed — showing data from ' + fmtClock(lmpUpdatedAt) + '. Retrying next minute.' });
+    return;
+  }
+  const keep = events.filter((l) => /filter|funnel|dropdown|price|menu|interval|dipc|refresh/i.test(l)).join('\n');
+  const d = await site.js('__mpi.diag(' + JSON.stringify(settings.priceNode()) + ')');
+  send('lmp-error', { msg, details: keep + '\n\n' + ((d && d.text) || '(no page info)') });
+}
+
+async function goPath(p) {
+  if (!signIn.ready()) { toast('Sign in first'); return; }
+  lmpFlow = false;
+  lastPath = p;
+  setMode('web');
+  toast('Opening ' + p[p.length - 1] + '...');
+  const err = await fetcher.navigate(p);
+  if (err) toast(err);
+}
+
+// ------------------------------------------------------------------ alarm
+
+function ring(title, text) {
+  alarmOn = true;
+  layout();
+  send('alarm', { title, text });
+  if (win.isMinimized()) win.restore();
+  win.show();
+  win.setAlwaysOnTop(true, 'screen-saver');
+  win.focus();
+  win.flashFrame(true);
+  try {
+    const n = new Notification({ title: 'MPI UIP • ' + title, body: text, icon: ICON, urgency: 'critical' });
+    n.on('click', () => { win.show(); win.focus(); });
+    n.show();
+  } catch (e) { /* notifications off */ }
+}
+
+function stopAlarm() {
+  alarmOn = false;
+  win.setAlwaysOnTop(false);
+  win.flashFrame(false);
+  layout();
+}
+
+// ------------------------------------------------------------------ certificates
+
+// The site's security certificate isn't trusted by Windows: ask once per session (like Android).
+app.on('certificate-error', async (event, wc, url, error, cert, callback) => {
+  let host = '';
+  try { host = new URL(url).hostname; } catch (e) { /* ignore */ }
+  if (!host.endsWith('iemop.ph')) { callback(false); return; }
+  event.preventDefault();
+  log('certificate error ' + error + ' for ' + host);
+  if (sslAllowed) { callback(true); return; }
+  if (sslDialogOpen) { callback(false); return; }
+  sslDialogOpen = true;
+  const r = await dialog.showMessageBox(win, {
+    type: 'warning', title: 'Security warning', buttons: ['Continue', 'Cancel'], defaultId: 0, cancelId: 1,
+    message: host + " can't be verified",
+    detail: 'Its security certificate is not trusted by this computer (' + error + ').\n\n'
+      + "Only continue if you are on a trusted network and this is your organization's site."
+  });
+  sslDialogOpen = false;
+  if (r.response === 0) {
+    sslAllowed = true;
+    log('user chose Continue on security warning');
+    callback(true);
+    setTimeout(() => site.cur().reload(), 400);
+  } else callback(false);
+});
+
+// The site asks for the digital certificate installed in Windows.
+app.on('select-client-certificate', (event, wc, url, list, callback) => {
+  event.preventDefault();
+  log('client certificate requested (' + list.length + ' available)');
+  const saved = store.get('certFingerprint', null);
+  const match = saved && list.find((c) => c.fingerprint === saved);
+  if (match) { callback(match); return; }
+  if (list.length === 1) { store.set('certFingerprint', list[0].fingerprint); callback(list[0]); return; }
+  if (!list.length) {
+    site.loadError = 'No digital certificate was found in Windows. Install your .p12/.pfx certificate first.';
+    callback();
+    return;
+  }
+  certPicking = true;
+  send('cert-pick', {
+    list: list.map((c) => ({ subject: c.subjectName, issuer: c.issuerName, expires: new Date(c.validExpiry * 1000).toDateString() }))
+  });
+  ipcMain.once('cert-chosen', (e, d) => {
+    certPicking = false;
+    const c = d && d.index >= 0 ? list[d.index] : null;
+    log('certificate chosen: ' + (c ? 'yes' : 'none'));
+    if (c) store.set('certFingerprint', c.fingerprint);
+    if (c) callback(c); else callback();
+    signIn.phaseStart = Date.now();
+  });
+});
+
+// ------------------------------------------------------------------ window
+
+function createWindow() {
+  Menu.setApplicationMenu(null);
+  win = new BrowserWindow({
+    width: 1280, height: 860, minWidth: 900, minHeight: 640,
+    title: 'MPI UIP', icon: ICON, backgroundColor: '#0F4271', show: false
+  });
+
+  site = new Site(win, {
+    log,
+    onPageFinished: (wc) => signIn && signIn.onPageFinished(wc),
+    onWindowsChanged: (opened) => { layout(); if (opened && signIn) signIn.onWindowOpened(); },
+    onTitle: (t) => { if (mode === 'web') send('title', { title: t || 'MPI UIP', subtitle: 'Website view' }); }
+  });
+
+  ui = new BrowserView({
+    webPreferences: { preload: path.join(__dirname, 'preload.js'), contextIsolation: true, sandbox: true, backgroundThrottling: false }
+  });
+  ui.setBackgroundColor('#00000000');
+  win.addBrowserView(ui);
+  ui.webContents.loadFile(path.join(__dirname, 'ui', 'index.html'));
+
+  signIn = new SignIn({
+    site, log, toast,
+    panel: (s) => send('login', s),
+    busyDialog: () => sslDialogOpen || certPicking,
+    showWebsite: () => setMode('web'),
+    onSignedIn: (first) => {
+      menuState();
+      if (first && store.get('autoLmp', true)) {
+        log('auto-opening DIPC LMPs');
+        setMode(homeMode());
+        send('lmp-loading', { msg: 'Signed in. Opening DIPC LMPs...' });
+        setTimeout(() => { if (signIn.ready()) openLmp(); }, 2000);
+      } else setMode('web');
+    },
+    onSignedOut: () => { lmpFlow = false; fetcher.cancel(); setMode('login'); menuState(); }
+  });
+
+  fetcher = new Fetcher({
+    site, log,
+    progress: (msg) => send('lmp-loading', { msg }),
+    rows: onRows,
+    failed: onFail
+  });
+
+  win.on('resize', layout);
+  win.on('maximize', layout);
+  win.on('unmaximize', layout);
+
+  ui.webContents.once('did-finish-load', () => {
+    setMode('login');
+    menuState();
+    send('login', { state: 'form', ready: false, pct: 5, title: 'Connecting to MPI...', hint: 'Please wait. Sign-in unlocks when the site is ready.' });
+    signIn.start();
+    win.maximize();
+    win.show();
+    debugShots();
+  });
+  applyKeepOn();
+  layout();
+}
+
+// ------------------------------------------------------------------ messages from the app screen
+
+ipcMain.on('login', (e, d) => { store.set('user', d.user); signIn.login(d.user, d.pass); });
+ipcMain.on('get-user', (e) => { e.returnValue = store.get('user', ''); });
+ipcMain.on('web-login', () => signIn.useWebLogin());
+ipcMain.on('reload-tapped', () => signIn.reloadTapped());
+ipcMain.on('logout', () => signIn.signOut());
+ipcMain.on('expand', (e, d) => { expanded = !!d.on; layout(); });
+ipcMain.on('alarm-dismissed', () => stopAlarm());
+ipcMain.on('test-alarm', () => ring('Test alarm', 'This is how a price alert looks and sounds.\nClick Dismiss to stop it.'));
+ipcMain.on('open-lmp', () => { if (signIn.ready()) openLmp(); else toast('Sign in first'); });
+ipcMain.on('refresh', () => {
+  if (mode === 'lmp' || lmpFlow) openLmp();
+  else if (lastPath) goPath(lastPath);
+  else site.cur().reload();
+});
+ipcMain.on('website-home', () => { if (site.hasPopups()) goPath(['Status']); else { setMode('web'); site.load(BASE); } });
+ipcMain.on('show', (e, d) => setMode(d.mode === 'web' ? 'web' : (signIn.ready() ? 'lmp' : 'login')));
+ipcMain.on('set-node', (e, d) => { settings.setPriceNode(d.node); menuState(); if (signIn.ready()) openLmp(); });
+ipcMain.on('set-view', (e, d) => {
+  store.set('viewMode', d.web ? 'web' : 'android');
+  toast(d.web ? 'Website view on — LMPs still update every minute' : 'App view on');
+  if (signIn.ready()) {
+    if (d.web) setMode('web');
+    else if (!lmpRows.length && !fetcher.busy) openLmp();
+    else setMode('lmp');
+  }
+  menuState();
+});
+ipcMain.on('set-flag', (e, d) => {
+  store.set(d.key, !!d.on);
+  if (d.key === 'keepOn') { applyKeepOn(); toast(d.on ? 'Screen will stay on while the app is open' : 'Screen can turn off normally'); }
+  if (d.key === 'autoLmp') toast(d.on ? 'LMPs will open automatically after sign-in' : 'Auto-open turned off');
+  menuState();
+});
+ipcMain.on('alerts-save', (e, d) => {
+  const c = alerts.cfg();
+  Object.assign(c, { priceOn: !!d.priceOn, secOn: !!d.secOn, column: d.column, cap: String(d.cap || ''), seen: [] });
+  alerts.save(c);
+  menuState();
+  toast(alerts.anyOn() ? 'Price alert saved' : 'Price alerts are off');
+});
+ipcMain.on('cert-reset', () => {
+  store.set('certFingerprint', null);
+  toast("You'll be asked for your certificate again");
+  site.load(BASE);
+});
+ipcMain.on('test', async () => {
+  const cur = site.cur();
+  const page = await site.js('(function(){var d=document;return JSON.stringify({title:d.title,url:location.href,'
+    + 'text:(d.body?d.body.innerText:"").replace(/\\s+/g," ").trim().substring(0,500)})})()');
+  const text = 'App page: ' + (cur.getURL() || '(nothing loaded)') + '\nWindows open: ' + site.windowCount()
+    + (site.loadError ? '\n' + site.loadError : '') + '\n\nEvents:\n' + events.join('\n')
+    + '\n\nPage content:\n' + (page ? 'title: ' + page.title + '\ntext: ' + page.text : '(no page)');
+  send('message', { title: 'Connection test', text });
+});
+ipcMain.on('site-menus', async () => {
+  const o = await site.js('__mpi.menus()');
+  send('message', { title: 'Site menu items', text: o && o.items && o.items.length ? o.items.map((i) => '• ' + i).join('\n') : 'No menu items visible.' });
+});
+ipcMain.on('open-external', (e, d) => shell.openExternal(d.url));
+
+// ------------------------------------------------------------------ debug screenshots (developer use only)
+
+function debugShots() {
+  const dir = process.env.MPI_DEBUG;
+  if (!dir) return;
+  const fs = require('fs');
+  const shot = (name) => ui.webContents.capturePage().then((img) => fs.writeFileSync(path.join(dir, name + '.png'), img.toPNG()));
+  const mk = (t, f, ap, sec) => ({ time: '12/03/2026 ' + t, fin: f, rtd: f, cols: { 'Final LMP': String(f), 'RTD LMP': String(f), 'AP Flag': 'No', 'AP LMP': String(ap), 'SEC Flag': sec, 'SEC LMP': String(f), 'PSM Flag': 'N', 'PSM LMP': String(f) } });
+  const sample = [mk('15:40', 5446.67, 26118.43, 'N'), mk('15:35', 5438.56, 35875.15, 'N'), mk('15:30', 5445.83, 35334.48, 'Y'),
+    mk('15:25', 6162.21, 35169.70, 'N'), mk('15:20', 14780.02, 25802.10, 'N'), mk('15:15', 14764.87, 26149.15, 'N'),
+    mk('15:10', 14775.35, 24176.13, 'N'), mk('15:05', 6114.80, 35136.66, 'N')];
+  setTimeout(() => shot('1-login'), 3000);
+  setTimeout(() => { send('login', { state: 'form', ready: true, pct: 100, title: 'Ready \u2014 you can sign in now', hint: 'Enter your MPI username and password, then click Login.' }); }, 3500);
+  setTimeout(() => shot('2-login-ready'), 4500);
+  setTimeout(() => { signIn.stop(); setMode('lmp'); send('lmp-loading', { msg: 'Filtering to 14SRL_T1L1...' }); }, 5000);
+  setTimeout(() => shot('3-loading'), 6000);
+  setTimeout(() => send('lmp-data', { node: '14SRL_T1L1', rows: sample, info: 'Interval End 12/03/2026 16:00  \u2022  Updated 3:41 PM  \u2022  auto every minute' }), 6500);
+  setTimeout(() => shot('4-dashboard'), 7500);
+  setTimeout(() => ring('Final LMP above your cap', '14SRL_T1L1\n15:40  Final LMP \u20B15,446.67  (cap \u20B15,000.00)'), 8000);
+  setTimeout(() => shot('5-alarm'), 9000);
+  setTimeout(() => app.quit(), 9800);
+}
+
+// ------------------------------------------------------------------ app
+
+if (!app.requestSingleInstanceLock()) {
+  app.quit();
+} else {
+  app.on('second-instance', () => { if (win) { if (win.isMinimized()) win.restore(); win.focus(); } });
+  app.setAppUserModelId('com.rb.mpiuip.desktop');
+  app.whenReady().then(createWindow);
+  app.on('window-all-closed', () => app.quit());
+}
