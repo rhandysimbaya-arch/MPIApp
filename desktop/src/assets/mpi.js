@@ -84,6 +84,17 @@
       });
     },
 
+    // Is the MPI session gone? (sign-in page, "another instance" page, or no site menu at all - e.g. after the same account signed in on another device.)
+    sessionLost: function () {
+      var ds = docs(), all = '';
+      for (var k = 0; k < ds.length; k++) all += ' ' + txt(ds[k]);
+      var why = '';
+      if (pwdField()) why = 'sign-in page';
+      else if (/another instance of the application/i.test(all)) why = 'another instance page';
+      else if (!/market\s*result/i.test(all)) why = 'no site menu';
+      return JSON.stringify({ lost: !!why, why: why, url: location.href, text: all.replace(/\s+/g, ' ').substring(0, 160) });
+    },
+
     // Desktop: answer the site's own alert/confirm boxes (they would freeze the page) and note them.
     autoDialogs: function () {
       var ds = docs();

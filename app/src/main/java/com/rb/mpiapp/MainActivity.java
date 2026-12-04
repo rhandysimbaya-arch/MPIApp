@@ -535,6 +535,21 @@ public class MainActivity extends AppCompatActivity implements SignInFlow.Host {
 
     /** A failed background refresh keeps the old data; a failed visible run shows the error with support details. */
     private void lmpFail(String msg, boolean silent) {
+        // First check whether MPI ended the session (e.g. the same account signed in on another
+        // device): then the only fix is signing in again, so go there instead of showing an error.
+        js("__mpi.sessionLost()", o -> {
+            if (o != null && o.optBoolean("lost") && signIn.ready()) {
+                ev("MPI session ended (" + o.optString("why") + ") - back to sign-in");
+                lmpRows.clear();
+                Toast.makeText(this, "Your MPI session ended (maybe MPI was signed in on another device). Please sign in again.", Toast.LENGTH_LONG).show();
+                signIn.signOut();
+            } else {
+                showLmpFail(msg, silent);
+            }
+        });
+    }
+
+    private void showLmpFail(String msg, boolean silent) {
         if (silent && !lmpRows.isEmpty()) {
             ev("auto refresh failed: " + msg);
             lmpScreen.setInfo("Update failed \u2014 showing data from "

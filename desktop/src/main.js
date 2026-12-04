@@ -119,6 +119,15 @@ function onRows(node, rows) {
 }
 
 async function onFail(msg, silent) {
+  // MPI ended the session (e.g. the same account signed in on another device): sign in again
+  const lost = await site.js('__mpi.sessionLost()');
+  if (lost && lost.lost && signIn.ready()) {
+    log('MPI session ended (' + lost.why + ') - back to sign-in');
+    lmpRows = [];
+    send('message', { title: 'Signed out by MPI', text: 'Your MPI session ended — maybe MPI was signed in on another device or browser. Please sign in again.' });
+    signIn.signOut();
+    return;
+  }
   if (silent && lmpRows.length) {
     log('auto refresh failed: ' + msg);
     send('lmp-info', { text: 'Update failed — showing data from ' + fmtClock(lmpUpdatedAt) + '. Retrying next minute.' });
