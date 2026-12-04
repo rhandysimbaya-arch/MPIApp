@@ -32,7 +32,7 @@ const events = [];
 function log(msg) {
   const t = new Date().toTimeString().slice(0, 8);
   events.push(t + ' ' + msg);
-  while (events.length > 40) events.shift();
+  while (events.length > 80) events.shift();
 }
 
 function send(ch, data) {
@@ -335,7 +335,11 @@ ipcMain.on('test', async () => {
   const cur = site.cur();
   const page = await site.js('(function(){var d=document;return JSON.stringify({title:d.title,url:location.href,'
     + 'text:(d.body?d.body.innerText:"").replace(/\\s+/g," ").trim().substring(0,500)})})()');
-  const text = 'App page: ' + (cur.getURL() || '(nothing loaded)') + '\nWindows open: ' + site.windowCount()
+  const inst = await site.js('__mpi.instInfo()');
+  const text = 'App page: ' + (cur.getURL() || '(nothing loaded)') + (cur.isLoading() ? ' (still loading)' : '')
+    + '\nWindows open: ' + site.windowCount()
+    + (inst && inst.last ? '\nSite message: ' + inst.last : '')
+    + (inst && inst.links && inst.links.length ? '\nPage links:\n' + inst.links.join('\n') : '')
     + (site.loadError ? '\n' + site.loadError : '') + '\n\nEvents:\n' + events.join('\n')
     + '\n\nPage content:\n' + (page ? 'title: ' + page.title + '\ntext: ' + page.text : '(no page)');
   send('message', { title: 'Connection test', text });

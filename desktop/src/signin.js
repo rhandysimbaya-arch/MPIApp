@@ -25,6 +25,7 @@ class SignIn {
   start() {
     this.phase = 'CHECK';
     this.phaseStart = Date.now();
+    this.loadStart = Date.now();
     this.h.site.load(BASE);
     this.schedule(1200);
   }
@@ -96,6 +97,7 @@ class SignIn {
   reloadTapped() {
     const waiting = this.lastInstAction > Date.now();
     this.lastInstAction = 0;
+    this.autoReloads = 0; this.instTries = 0; this.instResets = 0;
     this.reloadSignIn('user tapped reload', waiting);
   }
 
@@ -186,9 +188,9 @@ class SignIn {
       if (!this.formReady) this.h.log('sign-in form ready');
       this.readiness(true, 100, 'Ready — you can sign in now', 'Enter your MPI username and password, then click Login.');
       this.autoReloads = 0; this.instTries = 0; this.instResets = 0;
-    } else if (inst && this.lastInstAction > Date.now()) {
-      this.readiness(false, 90, 'The site still sees another MPI session',
-        'Sign out of MPI on your phone or other device, then tap here to try again.');
+    } else if (this.lastInstAction > Date.now()) {
+      this.showOtherSession();
+      return;
     } else if (inst) {
       this.readiness(false, 60 + Math.min(30, this.instTries * 10), 'Clearing your previous session...',
         'The site still had an old session open. This takes a few seconds.');
@@ -207,6 +209,12 @@ class SignIn {
         secs > 25 ? "The page loaded but the sign-in form hasn't appeared. Tap here to reload it."
           : 'Almost there. Sign-in unlocks in a moment.');
     }
+    // a load that never finishes (the server stopped answering): start it again
+    if (loading && !this.h.busyDialog() && this.loadStart && Date.now() - this.loadStart > 25000 && this.autoReloads < 3) {
+      this.autoReloads++;
+      this.reloadSignIn('the page stopped loading after 25s (auto ' + this.autoReloads + '/3)', false);
+      return;
+    }
     // self-repair: reload twice, then start completely fresh once
     if (!login && !inst && secs > 35 && this.phase === 'NEED_LOGIN' && this.autoReloads < 3 && !this.h.busyDialog()) {
       this.autoReloads++;
@@ -218,19 +226,29 @@ class SignIn {
 
   async handleInstance() {
     this.instTries++;
-    if (this.instTries <= 2) {
-      this.h.log('site says another session is open - clicking Logoff (' + this.instTries + ')');
+    if (this.instTries === 1) {
+      this.h.log('site says another session is open - clicking Logoff');
+      await this.h.site.js('__mpi.autoDialogs()');
       const r = await this.h.site.js('__mpi.logoff()');
-      if (!r || !r.ok) { this.h.log('Logoff link not found'); this.resetSession(); }
-    } else if (this.instResets < 3) {
+      if (!r || !r.ok) { this.h.log('Logoff link not found'); this.instTries = 2; this.handleInstance(); return; }
+      setTimeout(async () => {
+        const d = await this.h.site.js('__mpi.autoDialogs()');
+        if (d && d.last) this.h.log('site message: ' + d.last);
+      }, 1500);
+    } else if (this.instResets < 1) {
       this.instResets++;
       this.resetSession();
     } else {
-      this.readiness(false, 90, 'The site still sees another MPI session',
-        'Sign out of MPI on your phone or other device, then tap here to try again.');
+      this.h.log('another session still open - waiting for the user');
       this.instResets = 0; this.instTries = 0;
-      this.lastInstAction = Date.now() + 60000;
+      this.lastInstAction = Date.now() + 10 * 60000; // no more automatic retries
+      this.showOtherSession();
     }
+  }
+
+  showOtherSession() {
+    this.readiness(false, 90, 'MPI is already open somewhere else',
+      'The site allows one MPI session at a time. Log out of the MPI app on your phone (or close MPI in any browser), then tap here to try again.');
   }
 
   async resetSession() {
@@ -240,18 +258,21 @@ class SignIn {
     this.phaseStart = Date.now();
     this.h.site.closeAllPopups();
     await this.clearSiteData();
-    this.h.site.load('about:blank');
-    setTimeout(() => this.h.site.load(BASE), 400);
+    this.h.site.stop();
+    this.loadStart = Date.now();
+    this.h.site.load(BASE);
   }
 
   async reloadSignIn(why, deep) {
     this.h.log('reloading sign-in page: ' + why + (deep ? ' (clearing old session data)' : ''));
-    this.readyAnim = 0;
+    this.readyAnim = Math.max(10, Math.min(this.readyAnim, 60));
     this.phaseStart = Date.now();
     this.h.site.closeAllPopups();
-    this.readiness(false, 0, 'Loading the sign-in page...',
+    this.readiness(false, this.readyAnim, 'Loading the sign-in page...',
       deep ? 'Clearing old session data and starting fresh...' : 'The site was stuck. Reloading it for you...');
     if (deep) await this.clearSiteData();
+    this.h.site.stop();
+    this.loadStart = Date.now();
     this.h.site.load(BASE);
   }
 }

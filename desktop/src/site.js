@@ -92,6 +92,8 @@ class Site {
     for (const v of this.views) v.setBounds(b);
   }
 
+  stop() { try { this.main.webContents.stop(); } catch (e) { /* closing */ } }
+
   load(url) { return this.main.webContents.loadURL(url || BASE).catch(() => {}); }
 
   /** Makes sure mpi.js is loaded in the current window. */

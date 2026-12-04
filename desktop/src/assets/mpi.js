@@ -73,14 +73,41 @@
   window.__mpi = {
     state: function () {
       var p = pwdField();
-      var onLogon = /logon|login|signin/i.test(location.href);
+      var onLogon = /logon|login|signin|logoff|logout/i.test(location.href);
+      var inst = /another instance of the application/i.test(txt(document));
       return JSON.stringify({
         login: !!p,
-        app: !p && !onLogon && txt(document).length > 20,
+        app: !p && !onLogon && !inst && txt(document).length > 20,
         err: errText(),
-        inst: /another instance of the application/i.test(txt(document)),
+        inst: inst,
         url: location.href
       });
+    },
+
+    // Desktop: answer the site's own alert/confirm boxes (they would freeze the page) and note them.
+    autoDialogs: function () {
+      var ds = docs();
+      for (var k = 0; k < ds.length; k++) {
+        var w = ds[k].defaultView;
+        if (!w || w.__mpiDlg) continue;
+        w.__mpiDlg = true;
+        w.alert = function (m) { window.__mpiLastDialog = 'alert: ' + m; };
+        w.confirm = function (m) { window.__mpiLastDialog = 'confirm: ' + m; return true; };
+      }
+      return JSON.stringify({ ok: true, last: window.__mpiLastDialog || '' });
+    },
+
+    // What the "another instance" page offers, for the connection test.
+    instInfo: function () {
+      var ds = docs(), links = [];
+      for (var k = 0; k < ds.length; k++) {
+        var a = ds[k].querySelectorAll('a,button,input[type=button],input[type=submit],form');
+        for (var i = 0; i < a.length && links.length < 8; i++) {
+          var h = (a[i].outerHTML || '').replace(/\s+/g, ' ');
+          links.push(h.length > 220 ? h.substring(0, 220) + '...' : h);
+        }
+      }
+      return JSON.stringify({ links: links, frames: ds.length, last: window.__mpiLastDialog || '' });
     },
 
     // Clicks the site's own "Logoff" link on its "another instance" page.
