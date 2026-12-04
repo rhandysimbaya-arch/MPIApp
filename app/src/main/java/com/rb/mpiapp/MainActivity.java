@@ -193,6 +193,8 @@ public class MainActivity extends AppCompatActivity implements SignInFlow.Host {
     private final LoginPanel.Actions loginActions = new LoginPanel.Actions() {
         public void login(String user, String pass) {
             prefs.edit().putString("user", user).apply();
+            if (!panel.remember()) SavedLogin.clear(MainActivity.this);
+            else if (!pass.isEmpty()) SavedLogin.save(MainActivity.this, pass);
             signIn.login(user, pass);
         }
 
@@ -249,6 +251,19 @@ public class MainActivity extends AppCompatActivity implements SignInFlow.Host {
 
     @Override
     public void onSignedOut() {
+        lmpFlow = false;
+        lmpRows.clear();
+        if (fetcher != null) fetcher.cancel();
+    }
+
+    @Override
+    public String savedPassword() {
+        return SavedLogin.load(this);
+    }
+
+    @Override
+    public void forgetPassword() {
+        SavedLogin.clear(this);
     }
 
     @Override
@@ -442,7 +457,7 @@ public class MainActivity extends AppCompatActivity implements SignInFlow.Host {
             case 5:
                 new com.google.android.material.dialog.MaterialAlertDialogBuilder(this).setTitle("Logout")
                         .setMessage("Sign out of MPI UIP?")
-                        .setPositiveButton("Logout", (d, w) -> signIn.signOut())
+                        .setPositiveButton("Logout", (d, w) -> signIn.signOut(true))
                         .setNegativeButton("Cancel", null).show();
                 return true;
             case 6:
@@ -510,10 +525,19 @@ public class MainActivity extends AppCompatActivity implements SignInFlow.Host {
         public void run() {
             h.removeCallbacks(this);
             boolean showing = screen == Screen.LMP || (webMode() && screen == Screen.WEB);
-            if (signIn.ready() && lmpFlow && showing && !fetcher().busy() && !lmpRows.isEmpty()) {
-                ev("auto refresh");
-                lmpScreen.setInfo("Updating\u2026  Interval End " + LmpSettings.targetIntervalEnd());
-                fetcher().refresh();
+            if (fetcher().busy() && fetcher().busyMs() > 180000) {
+                ev("LMP update stuck for 3 minutes - starting over");
+                fetcher().cancel();
+            }
+            if (signIn.ready() && lmpFlow && showing && !fetcher().busy()) {
+                if (!lmpRows.isEmpty()) {
+                    ev("auto refresh");
+                    lmpScreen.setInfo("Updating\u2026  Interval End " + LmpSettings.targetIntervalEnd());
+                    fetcher().refresh();
+                } else {
+                    ev("retrying DIPC LMPs after the last failure");
+                    fetcher().open(); // the first load failed: keep trying every minute
+                }
             }
             h.postDelayed(this, LmpSettings.msToNextMinute());
         }
@@ -533,16 +557,25 @@ public class MainActivity extends AppCompatActivity implements SignInFlow.Host {
         lmpScreen.setInfo("Interval End " + fetcher().target() + "  \u2022  Updated " + t + "  \u2022  auto every minute");
     }
 
+    private long lastLostAt = 0;
+
     /** A failed background refresh keeps the old data; a failed visible run shows the error with support details. */
     private void lmpFail(String msg, boolean silent) {
         // First check whether MPI ended the session (e.g. the same account signed in on another
         // device): then the only fix is signing in again, so go there instead of showing an error.
         js("__mpi.sessionLost()", o -> {
-            if (o != null && o.optBoolean("lost") && signIn.ready()) {
+            if (o != null && o.optBoolean("netError")) {
+                ev("network problem on the MPI page - will retry");
+                showLmpFail(msg, true);
+            } else if (o != null && o.optBoolean("lost") && signIn.ready()
+                    && System.currentTimeMillis() - lastLostAt > 10 * 60000) {
+                // at most once per 10 minutes, so a page that never shows the menu can't cause a sign-in loop
+                lastLostAt = System.currentTimeMillis();
                 ev("MPI session ended (" + o.optString("why") + ") - back to sign-in");
                 lmpRows.clear();
-                Toast.makeText(this, "Your MPI session ended (maybe MPI was signed in on another device). Please sign in again.", Toast.LENGTH_LONG).show();
-                signIn.signOut();
+                Toast.makeText(this, "Your MPI session ended (maybe MPI was signed in on another device). "
+                        + (SavedLogin.on(this) ? "Signing back in automatically..." : "Please sign in again."), Toast.LENGTH_LONG).show();
+                signIn.signOut(false); // MPI ended it: sign back in automatically if the password is saved
             } else {
                 showLmpFail(msg, silent);
             }

@@ -51,6 +51,13 @@ final class LmpFetcher {
         return busy;
     }
 
+    private long busySince = 0;
+
+    /** How long the current run has been going. */
+    long busyMs() {
+        return busy ? System.currentTimeMillis() - busySince : 0;
+    }
+
     /** The Interval End used by the last run. */
     String target() {
         return target;
@@ -75,6 +82,7 @@ final class LmpFetcher {
 
     private void start(boolean quiet) {
         busy = true;
+        busySince = System.currentTimeMillis();
         silent = quiet;
         navAttempt = 0;
         navDelay = 1500;
@@ -86,11 +94,20 @@ final class LmpFetcher {
                 if (!quiet) site.log("already on DIPC LMPs");
                 applyIntervalEnd(0, t);
             } else {
-                walk(LMP_PATH, 0, 0, t, (ok, missing) -> {
-                    if (ok) site.handler().postDelayed(() -> verifyPage(0, t), 2000);
-                    else fail("Couldn't find \"" + missing + "\" on the MPI site.");
-                });
+                walkLmp(0, t);
             }
+        });
+    }
+
+    /** Walks Market Result > DIPC Output Displays > DIPC LMPs; a failed walk is retried up to 4 times. */
+    private void walkLmp(int attempt, int t) {
+        walk(LMP_PATH, 0, 0, t, (ok, missing) -> {
+            if (t != token) return;
+            if (ok) site.handler().postDelayed(() -> verifyPage(0, t), 2000);
+            else if (attempt < 3) {
+                site.log("menu walk failed (" + missing + ") - retrying");
+                site.handler().postDelayed(() -> walkLmp(attempt + 1, t), 1500);
+            } else fail("Couldn't find \"" + missing + "\" on the MPI site.");
         });
     }
 
@@ -118,8 +135,15 @@ final class LmpFetcher {
                 site.log("menu: " + path[i]);
                 progress("Opening " + path[i] + "...");
                 site.handler().postDelayed(() -> walk(path, i + 1, 0, t, done), navDelay);
-            } else if (tries < 25) {
-                site.handler().postDelayed(() -> walk(path, i, tries + 1, t, done), 1000);
+            } else if (tries < 15) {
+                if (i > 0 && tries > 0 && tries % 4 == 0) {
+                    // the parent menu probably closed: open it again, then look for the item
+                    site.log("reopening menu: " + path[i - 1]);
+                    site.js("__mpi.clickText(" + JSONObject.quote(path[i - 1]) + ")", r ->
+                            site.handler().postDelayed(() -> walk(path, i, tries + 1, t, done), 1200));
+                } else {
+                    site.handler().postDelayed(() -> walk(path, i, tries + 1, t, done), 1000);
+                }
             } else {
                 site.log("menu item not found: " + path[i]);
                 done.done(false, path[i]);
@@ -144,10 +168,7 @@ final class LmpFetcher {
                 navDelay = 1500 + navAttempt * 1000;
                 site.log("not on DIPC LMPs (" + (o == null ? "?" : o.toString()) + ") - opening the menu again, attempt " + (navAttempt + 1));
                 progress("Reopening DIPC LMPs (try " + (navAttempt + 1) + ")...");
-                walk(LMP_PATH, 0, 0, t, (ok, missing) -> {
-                    if (ok) site.handler().postDelayed(() -> verifyPage(0, t), 2000);
-                    else fail("Couldn't find \"" + missing + "\" on the MPI site.");
-                });
+                walkLmp(0, t);
             } else {
                 navAttempt = 0;
                 navDelay = 1500;

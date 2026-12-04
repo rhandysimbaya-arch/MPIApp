@@ -1,6 +1,6 @@
 'use strict';
 // Price alert rules (port of PriceAlerts): ring when the chosen LMP is above the price cap, or the
-// SEC Flag is Y. Each interval is checked once, when it first appears in the data.
+// SEC Flag is Y. Each interval is checked once its value is published.
 const store = require('./store');
 const { num } = require('./parser');
 
@@ -25,28 +25,34 @@ function check(node, rows) {
   const cap = parseFloat(c.cap);
   const lines = [];
   let title = null;
+  // Each check (price, SEC flag) counts as done for an interval only once its value is published,
+  // so a value that fills in a minute later is still checked.
   rows.forEach((it, i) => {
-    const key = node + '|' + it.time;
-    if (seen.has(key)) return;
-    seen.add(key);
-    if (first && i > 0) return; // first check after switching on: only the newest interval counts
+    const pKey = node + '|' + it.time + '|price', sKey = node + '|' + it.time + '|sec';
+    if (first && i > 0) { seen.add(pKey); seen.add(sKey); return; } // first check: newest interval only
     const clock = it.time.split(' ').pop();
-    if (c.priceOn && !isNaN(cap)) {
+    if (c.priceOn && !isNaN(cap) && !seen.has(pKey)) {
       const v = num(it.cols[c.column]);
-      if (!isNaN(v) && v > cap) {
-        lines.push(clock + '  ' + c.column + ' ₱' + money(v) + '  (cap ₱' + money(cap) + ')');
-        title = title || c.column + ' above your cap';
+      if (!isNaN(v)) {
+        seen.add(pKey);
+        if (v > cap) {
+          lines.push(clock + '  ' + c.column + ' ₱' + money(v) + '  (cap ₱' + money(cap) + ')');
+          title = title || c.column + ' above your cap';
+        }
       }
     }
-    if (c.secOn) {
+    if (c.secOn && !seen.has(sKey)) {
       const f = String(it.cols['SEC Flag'] || '').trim().toUpperCase();
-      if (f === 'Y' || f === 'YES') {
-        lines.push(clock + '  SEC Flag is Y');
-        title = title ? 'Price alert + SEC Flag' : 'SEC Flag is Y';
+      if (f) {
+        seen.add(sKey);
+        if (f === 'Y' || f === 'YES') {
+          lines.push(clock + '  SEC Flag is Y');
+          title = title ? 'Price alert + SEC Flag' : 'SEC Flag is Y';
+        }
       }
     }
   });
-  c.seen = Array.from(seen).slice(-300);
+  c.seen = Array.from(seen).slice(-600);
   c.seenNode = node;
   save(c);
   return lines.length ? { title, text: node + '\n' + lines.join('\n') } : null;

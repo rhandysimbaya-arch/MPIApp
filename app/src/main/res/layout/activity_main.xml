@@ -274,6 +274,15 @@
                                 android:maxLines="1" />
                         </com.google.android.material.textfield.TextInputLayout>
 
+                        <com.google.android.material.checkbox.MaterialCheckBox
+                            android:id="@+id/cbRemember"
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:layout_marginTop="4dp"
+                            android:text="Remember password (sign in again automatically)"
+                            android:textColor="#424242"
+                            android:textSize="13sp" />
+
                         <TextView
                             android:id="@+id/tvLoginError"
                             android:layout_width="match_parent"

@@ -71,6 +71,12 @@ class SignIn {
   // ------------------------------------------------------------------ user actions
 
   async login(user, pass) {
+    this.userSignedOut = false;
+    return this.loginNow(user, pass, false);
+  }
+
+  async loginNow(user, pass, auto) {
+    this.autoLogin = auto;
     if (!this.formReady) { this.h.toast("Please wait — the site isn't ready for sign-in yet"); return; }
     if (!user || !pass) { this.h.toast('Enter your username and password.'); return; }
     this.phase = 'LOGGING_IN';
@@ -101,7 +107,12 @@ class SignIn {
     this.reloadSignIn('user tapped reload', true);
   }
 
-  async signOut() {
+  /** byUser: the Logout button (then no automatic sign-in until the user signs in again). */
+  async signOut(byUser) {
+    this.userSignedOut = !!byUser;
+    this.autoTried = false;
+    if (this.phase === 'READY') this.h.onSignedOut(); // stop LMP work right away
+    this.phase = 'CHECK';
     this.h.panel({ state: 'checking', text: 'Signing out...' });
     const o = await this.h.site.js('__mpi.logoff()');
     this.h.log('site logoff ' + (o && o.ok ? 'clicked' : 'not found'));
@@ -168,7 +179,12 @@ class SignIn {
       // The site posts the form by reloading the sign-in page, so a reload is expected.
       const settled = login && (this.h.site.progressDone() || elapsed > 8000);
       if (app) this.signedIn();
-      else if (settled && err && elapsed > 4000) this.showForm(err);
+      else if (settled && err && elapsed > 4000) {
+        if (this.autoLogin) {
+          this.h.forgetPassword(); // MPI refused it (changed password?): don't keep retrying
+          this.showForm('Automatic sign-in failed: ' + err + ' Please sign in again.');
+        } else this.showForm(err);
+      }
       else if (elapsed > 45000) {
         this.showForm('Sign-in did not complete. Please sign in again.');
         this.reloadSignIn('sign-in took too long', true);
@@ -180,6 +196,7 @@ class SignIn {
   }
 
   signedIn() {
+    this.autoTried = false; // a later session loss may sign in automatically again
     const first = this.phase !== 'READY';
     this.phase = 'READY';
     this.h.onSignedIn(first);
@@ -193,6 +210,14 @@ class SignIn {
       if (!this.formReady) this.h.log('sign-in form ready');
       this.readiness(true, 100, 'Ready — you can sign in now', 'Enter your MPI username and password, then click Login.');
       this.autoReloads = 0; this.instTries = 0; this.instResets = 0;
+      // sign in again by itself with the remembered password: once per session, never after Logout
+      const saved = (this.autoTried || this.userSignedOut || this.phase !== 'NEED_LOGIN') ? null : this.h.savedPassword();
+      const user = this.h.savedUser();
+      if (saved && user) {
+        this.autoTried = true;
+        this.h.log('signing in automatically (remembered password)');
+        this.loginNow(user, saved, true);
+      }
     } else if (this.instBusy) {
       this.readiness(false, 70, 'Closing your previous MPI session...',
         'The site still had an old session open. Logging it off — this can take up to half a minute.');

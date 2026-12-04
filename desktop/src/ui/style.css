@@ -194,3 +194,6 @@ td.flag { color: var(--gray); }
 
 /* website view: only the toolbar belongs to the app; anything else floats over the site */
 body.mode-web #login, body.mode-web #lmp { display: none; }
+
+.remember { display: flex; align-items: center; gap: 8px; margin: 2px 0 12px 2px; font-size: 13px; color: #424242; cursor: pointer; user-select: none; }
+.remember input { width: 16px; height: 16px; accent-color: var(--navy); }

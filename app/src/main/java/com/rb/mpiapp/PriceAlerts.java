@@ -100,34 +100,41 @@ public final class PriceAlerts {
         double cap = cap(c);
         List<String> lines = new ArrayList<>();
         String title = null;
+        // Each check (price, SEC flag) counts as done for an interval only once its value is
+        // published, so a value that fills in a minute later is still checked.
         for (int i = 0; i < rows.size(); i++) {
             LmpScreen.Interval it = rows.get(i);
-            String key = node + "|" + it.time;
-            if (seen.contains(key)) continue;
+            String pKey = node + "|" + it.time + "|price", sKey = node + "|" + it.time + "|sec";
             if (first && i > 0) {
-                seen.add(key);
+                seen.add(pKey);
+                seen.add(sKey);
                 continue;
             }
-            seen.add(key);
             String clock = it.time.contains(" ") ? it.time.substring(it.time.lastIndexOf(' ') + 1) : it.time;
-            if (priceOn(c) && !Double.isNaN(cap)) {
+            if (priceOn(c) && !Double.isNaN(cap) && !seen.contains(pKey)) {
                 double v = LmpScreen.num(it.cols.get(col));
-                if (!Double.isNaN(v) && v > cap) {
-                    lines.add(clock + "  " + col + " ₱" + MONEY.format(v) + "  (cap ₱" + MONEY.format(cap) + ")");
-                    if (title == null) title = col + " above your cap";
+                if (!Double.isNaN(v)) {
+                    seen.add(pKey);
+                    if (v > cap) {
+                        lines.add(clock + "  " + col + " ₱" + MONEY.format(v) + "  (cap ₱" + MONEY.format(cap) + ")");
+                        if (title == null) title = col + " above your cap";
+                    }
                 }
             }
-            if (secOn(c)) {
+            if (secOn(c) && !seen.contains(sKey)) {
                 String f = it.cols.get("SEC Flag");
-                if (f != null && (f.trim().equalsIgnoreCase("Y") || f.trim().equalsIgnoreCase("Yes"))) {
-                    lines.add(clock + "  SEC Flag is Y");
-                    title = title == null ? "SEC Flag is Y" : "Price alert + SEC Flag";
+                if (f != null && !f.trim().isEmpty()) {
+                    seen.add(sKey);
+                    if (f.trim().equalsIgnoreCase("Y") || f.trim().equalsIgnoreCase("Yes")) {
+                        lines.add(clock + "  SEC Flag is Y");
+                        title = title == null ? "SEC Flag is Y" : "Price alert + SEC Flag";
+                    }
                 }
             }
         }
-        // remember the last 300 checked intervals
+        // remember the last 600 checks (two per interval)
         List<String> keep = new ArrayList<>(seen);
-        if (keep.size() > 300) keep = keep.subList(keep.size() - 300, keep.size());
+        if (keep.size() > 600) keep = keep.subList(keep.size() - 600, keep.size());
         sp.edit().putString("seen", android.text.TextUtils.join("\n", keep)).putString("seenNode", node).apply();
 
         if (!lines.isEmpty()) {

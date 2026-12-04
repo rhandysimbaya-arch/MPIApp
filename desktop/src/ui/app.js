@@ -92,7 +92,7 @@ mpi.on('login', (d) => {
   $('readyBar').style.background = d.ready ? '#2E7D32' : '';
   $('readyHint').textContent = d.hint;
   $('readyHint').classList.toggle('tap', hintTap);
-  ['inUser', 'inPass', 'btnLogin'].forEach((id) => { $(id).disabled = !d.ready; });
+  ['inUser', 'inPass', 'btnLogin', 'cbRemember'].forEach((id) => { $(id).disabled = !d.ready; });
   if (d.ready && !$('inUser').value) $('inUser').focus();
   else if (d.ready && document.activeElement !== $('inUser')) $('inPass').focus();
 });
@@ -100,7 +100,7 @@ $('readyHint').onclick = () => { if (hintTap && !formReady) mpi.send('reload-tap
 const doLogin = () => {
   if (!formReady) return;
   const pass = $('inPass').value;
-  mpi.send('login', { user: $('inUser').value.trim(), pass });
+  mpi.send('login', { user: $('inUser').value.trim(), pass, remember: $('cbRemember').checked });
   $('inPass').value = '';
 };
 $('btnLogin').onclick = doLogin;
@@ -503,3 +503,6 @@ document.addEventListener('keydown', (e) => {
 });
 
 setBars(barMode);
+
+$('cbRemember').checked = !!mpi.remember();
+mpi.on('remember', (d) => { $('cbRemember').checked = !!d.on; });

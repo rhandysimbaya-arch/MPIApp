@@ -35,6 +35,11 @@ final class SignInFlow {
         void showWebsite();
 
         boolean hasWindowFocus();
+
+        /** The remembered password, or null (see SavedLogin). */
+        String savedPassword();
+
+        void forgetPassword();
     }
 
     private final Host host;
@@ -45,6 +50,8 @@ final class SignInFlow {
     private int signPct = 0, readyAnim = 0;
     private int autoReloads = 0, instTries = 0, instResets = 0;
     private long lastInstAction = 0;
+    // automatic sign-in with the remembered password: once per session, never after the user logs out
+    private boolean autoTried = false, autoLogin = false, userSignedOut = false;
     // stall watchdog for the sign-in page
     private int lastProg = -1, stallTicks = 0, stallRetries = 0;
 
@@ -96,6 +103,12 @@ final class SignInFlow {
     // ------------------------------------------------------------------ user actions
 
     void login(String user, String pass) {
+        userSignedOut = false;
+        loginNow(user, pass, false);
+    }
+
+    private void loginNow(String user, String pass, boolean auto) {
+        autoLogin = auto;
         LoginPanel p = host.panel();
         if (!p.ready()) {
             host.toast("Please wait — the site isn't ready for sign-in yet");
@@ -140,7 +153,11 @@ final class SignInFlow {
         reloadSignIn("user tapped reload", waitingOnSession);
     }
 
-    void signOut() {
+    /** byUser: the Logout button (then no automatic sign-in until the user signs in again). */
+    void signOut(boolean byUser) {
+        userSignedOut = byUser;
+        autoTried = false;
+        host.onSignedOut(); // stop LMP work right away
         host.panel().showChecking("Signing out...");
         host.js("__mpi.logoff()", o -> {
             host.log("site logoff " + (o != null && o.optBoolean("ok") ? "clicked" : "not found"));
@@ -234,6 +251,11 @@ final class SignInFlow {
                     signedIn();
                 } else if (settled && !err.isEmpty() && elapsed > 4000) {
                     host.panel().clearPassword();
+                    if (autoLogin) {
+                        host.forgetPassword(); // MPI refused it (changed password?): don't keep retrying
+                        host.panel().setRemember(false);
+                        err = "Automatic sign-in failed: " + err + " Please sign in again.";
+                    }
                     showForm(err);
                 } else if (elapsed > 45000) {
                     host.panel().clearPassword();
@@ -256,6 +278,7 @@ final class SignInFlow {
     }
 
     private void signedIn() {
+        autoTried = false; // a later session loss may sign in automatically again
         boolean first = phase != Phase.READY;
         phase = Phase.READY;
         host.panel().clearPassword();
@@ -306,6 +329,13 @@ final class SignInFlow {
             autoReloads = 0;
             instTries = 0;
             instResets = 0;
+            String saved = (autoTried || userSignedOut || phase != Phase.NEED_LOGIN) ? null : host.savedPassword();
+            String u = p.user();
+            if (saved != null && !u.isEmpty()) {
+                autoTried = true;
+                host.log("signing in automatically (remembered password)");
+                loginNow(u, saved, true);
+            }
         } else if (inst && lastInstAction > System.currentTimeMillis()) {
             // gave up for now: ask the user to close the other session
             p.setReadiness(false, 90, "The site still sees another MPI session",

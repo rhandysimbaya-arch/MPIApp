@@ -37,6 +37,7 @@ class Fetcher {
 
   async _run(quiet) {
     this.busy = true;
+    this.busySince = Date.now();
     this.silent = quiet;
     const t = ++this.token;
     const site = this.h.site;

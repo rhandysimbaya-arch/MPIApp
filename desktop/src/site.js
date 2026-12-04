@@ -74,6 +74,11 @@ class Site {
     });
     wc.on('page-title-updated', (e, t) => { if (wc === this.cur()) this.ev.onTitle(t || ''); });
     wc.on('destroyed', () => this._forget(v));
+    // the page's renderer crashed or was killed: report it so the app can start over
+    wc.on('render-process-gone', (e, d) => {
+      this.ev.log('website page stopped (' + (d && d.reason) + ')');
+      if (this.ev.onPageGone) this.ev.onPageGone();
+    });
     wc.on('close', () => this._forget(v)); // window.close() from the page
   }
 

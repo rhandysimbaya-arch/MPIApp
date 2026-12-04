@@ -84,15 +84,21 @@
       });
     },
 
-    // Is the MPI session gone? (sign-in page, "another instance" page, or no site menu at all - e.g. after the same account signed in on another device.)
+    // Is the MPI session gone? (its sign-in page, its "another instance" page, or an MPI page with
+    // no site menu - e.g. after the same account signed in on another device.) A network error page
+    // or an empty page is NOT a lost session: netError says to keep the data and retry.
     sessionLost: function () {
       var ds = docs(), all = '';
       for (var k = 0; k < ds.length; k++) all += ' ' + txt(ds[k]);
+      var flat = all.replace(/\s+/g, ' ').trim();
+      var onSite = /^https?:$/.test(location.protocol) && /iemop\.ph$/i.test(location.hostname);
+      var netError = !onSite || flat.length < 40 ||
+        /net::ERR_|\bERR_[A-Z_]{4,}|webpage not available|can.t be reached|no internet|took too long to respond|connection (was )?(reset|refused|timed out)/i.test(flat);
       var why = '';
       if (pwdField()) why = 'sign-in page';
-      else if (/another instance of the application/i.test(all)) why = 'another instance page';
-      else if (!/market\s*result/i.test(all)) why = 'no site menu';
-      return JSON.stringify({ lost: !!why, why: why, url: location.href, text: all.replace(/\s+/g, ' ').substring(0, 160) });
+      else if (/another instance of the application/i.test(flat)) why = 'another instance page';
+      else if (!netError && !/market\s*result/i.test(flat)) why = 'no site menu';
+      return JSON.stringify({ lost: !!why, netError: !why && netError, why: why, url: location.href, text: flat.substring(0, 160) });
     },
 
     // Desktop: answer the site's own alert/confirm boxes (they would freeze the page) and note them.

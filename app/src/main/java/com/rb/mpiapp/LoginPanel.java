@@ -7,6 +7,7 @@ import android.graphics.Color;
 import android.view.Gravity;
 import android.view.View;
 import android.view.inputmethod.InputMethodManager;
+import android.widget.CheckBox;
 import android.widget.EditText;
 import android.widget.ProgressBar;
 import android.widget.TextView;
@@ -42,6 +43,7 @@ final class LoginPanel {
     private final View overlay, form, spinner, btnLogin;
     private final TextView tvChecking, tvError, tvReady, tvReadyPct, tvReadyHint;
     private final EditText inUser, inPass;
+    private final CheckBox cbRemember;
     private final ProgressBar readyBar;
     private boolean ready = false;
     private boolean hintTappable = false;
@@ -61,6 +63,8 @@ final class LoginPanel {
         tvReady = a.findViewById(R.id.tvReady);
         tvReadyPct = a.findViewById(R.id.tvReadyPct);
         tvReadyHint = a.findViewById(R.id.tvReadyHint);
+        cbRemember = a.findViewById(R.id.cbRemember);
+        cbRemember.setChecked(SavedLogin.on(a));
 
         inUser.setText(savedUser);
         btnLogin.setOnClickListener(v -> {
@@ -162,10 +166,23 @@ final class LoginPanel {
         tvReadyHint.setTextColor(hintTappable ? Color.parseColor("#C62828") : Color.parseColor("#757575"));
         inUser.setEnabled(isReady);
         inPass.setEnabled(isReady);
+        cbRemember.setEnabled(isReady);
         btnLogin.setEnabled(isReady);
         btnLogin.setAlpha(isReady ? 1f : 0.45f);
         inUser.setAlpha(isReady ? 1f : 0.6f);
         inPass.setAlpha(isReady ? 1f : 0.6f);
+    }
+
+    boolean remember() {
+        return cbRemember.isChecked();
+    }
+
+    void setRemember(boolean on) {
+        cbRemember.setChecked(on);
+    }
+
+    String user() {
+        return inUser.getText() == null ? "" : inUser.getText().toString().trim();
     }
 
     void clearPassword() {

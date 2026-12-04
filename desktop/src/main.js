@@ -9,6 +9,7 @@ const path = require('path');
 const store = require('./store');
 const settings = require('./settings');
 const alerts = require('./alerts');
+const savedLogin = require('./savedlogin');
 const { Site, BASE } = require('./site');
 const { SignIn } = require('./signin');
 const { Fetcher, LMP_PATH } = require('./fetcher');
@@ -23,7 +24,8 @@ let win, ui, site, signIn, fetcher;
 let mode = 'login';            // 'login' | 'lmp' | 'web'
 let expanded = false;          // app layer temporarily full-size in website view (menus, dialogs)
 let lmpFlow = false, lmpRows = [], lmpUpdatedAt = 0, lastPath = null;
-let ticker = null, keepAwakeId = null, alarmOn = false;
+let crashed = false; // debug only
+let ticker = null, keepAwakeId = null, alarmOn = false, pageGoneAt = 0, lastLostAt = 0;
 let sslAllowed = false, sslDialogOpen = false, certPicking = false;
 const events = [];
 
@@ -99,10 +101,19 @@ function scheduleTick() {
 
 /** Every whole minute while LMPs are showing: move Interval End forward and re-read. */
 function tick() {
-  if (signIn.ready() && lmpFlow && !fetcher.busy && lmpRows.length) {
-    log('auto refresh');
-    send('lmp-info', { text: 'Updating…  Interval End ' + settings.targetIntervalEnd() });
-    fetcher.refresh();
+  if (fetcher.busy && Date.now() - fetcher.busySince > 180000) {
+    log('LMP update stuck for 3 minutes - starting over');
+    fetcher.cancel();
+  }
+  if (signIn.ready() && lmpFlow && !fetcher.busy) {
+    if (lmpRows.length) {
+      log('auto refresh');
+      send('lmp-info', { text: 'Updating…  Interval End ' + settings.targetIntervalEnd() });
+      fetcher.refresh();
+    } else {
+      log('retrying DIPC LMPs after the last failure');
+      fetcher.open(); // the first load failed: keep trying every minute
+    }
   }
   scheduleTick();
 }
@@ -121,11 +132,17 @@ function onRows(node, rows) {
 async function onFail(msg, silent) {
   // MPI ended the session (e.g. the same account signed in on another device): sign in again
   const lost = await site.js('__mpi.sessionLost()');
-  if (lost && lost.lost && signIn.ready()) {
+  if (site.loadError || (lost && lost.netError)) {
+    log('network problem on the MPI page (' + (site.loadError || (lost && lost.url)) + ') - will retry');
+    silent = true;
+  } else if (lost && lost.lost && signIn.ready() && Date.now() - lastLostAt > 10 * 60000) {
+    // (at most once per 10 minutes, so a page that never shows the menu can't cause a sign-in loop)
+    lastLostAt = Date.now();
     log('MPI session ended (' + lost.why + ') - back to sign-in');
     lmpRows = [];
-    send('message', { title: 'Signed out by MPI', text: 'Your MPI session ended — maybe MPI was signed in on another device or browser. Please sign in again.' });
-    signIn.signOut();
+    send('message', { title: 'Signed out by MPI', text: 'Your MPI session ended — maybe MPI was signed in on another device or browser. '
+      + (savedLogin.on() ? 'Signing back in automatically…' : 'Please sign in again.') });
+    signIn.signOut(false); // signs back in by itself if the password is remembered
     return;
   }
   if (silent && lmpRows.length) {
@@ -241,7 +258,9 @@ function createWindow() {
     log,
     onPageFinished: (wc) => signIn && signIn.onPageFinished(wc),
     onWindowsChanged: (opened) => { layout(); if (opened && signIn) signIn.onWindowOpened(); },
-    onTitle: (t) => { if (mode === 'web') send('title', { title: t || 'MPI UIP', subtitle: 'Website view' }); }
+    onTitle: (t) => { if (mode === 'web') send('title', { title: t || 'MPI UIP', subtitle: 'Website view' }); },
+    // start the website over (signs back in by itself if the password is remembered)
+    onPageGone: () => { if (!pageGoneAt || Date.now() - pageGoneAt > 30000) { pageGoneAt = Date.now(); signIn.signOut(false); } }
   });
 
   site.canFocus = () => !expanded;
@@ -267,7 +286,10 @@ function createWindow() {
         setTimeout(() => { if (signIn.ready()) openLmp(); }, 2000);
       } else setMode('web');
     },
-    onSignedOut: () => { lmpFlow = false; fetcher.cancel(); setMode('login'); menuState(); }
+    onSignedOut: () => { lmpFlow = false; lmpRows = []; fetcher.cancel(); setMode('login'); menuState(); },
+    savedPassword: () => savedLogin.load(),
+    savedUser: () => store.get('user', ''),
+    forgetPassword: () => { savedLogin.clear(); send('remember', { on: false }); }
   });
 
   fetcher = new Fetcher({
@@ -296,11 +318,17 @@ function createWindow() {
 
 // ------------------------------------------------------------------ messages from the app screen
 
-ipcMain.on('login', (e, d) => { store.set('user', d.user); signIn.login(d.user, d.pass); });
+ipcMain.on('login', (e, d) => {
+  store.set('user', d.user);
+  if (!d.remember) savedLogin.clear();
+  else if (d.pass) savedLogin.save(d.pass);
+  signIn.login(d.user, d.pass);
+});
+ipcMain.on('get-remember', (e) => { e.returnValue = savedLogin.on(); });
 ipcMain.on('get-user', (e) => { e.returnValue = store.get('user', ''); });
 ipcMain.on('web-login', () => signIn.useWebLogin());
 ipcMain.on('reload-tapped', () => signIn.reloadTapped());
-ipcMain.on('logout', () => signIn.signOut());
+ipcMain.on('logout', () => signIn.signOut(true));
 ipcMain.on('expand', (e, d) => { expanded = !!d.on; layout(); });
 ipcMain.on('alarm-dismissed', () => stopAlarm());
 ipcMain.on('test-alarm', () => ring('Test alarm', 'This is how a price alert looks and sounds.\nClick Dismiss to stop it.'));
@@ -380,8 +408,18 @@ function debugFlow() {
   let n = 0;
   const shot = () => ui.webContents.capturePage().then((img) => fs.writeFileSync(path.join(dir, 'flow-' + String(n++).padStart(2, '0') + '.png'), img.toPNG()));
   const iv = setInterval(shot, 3000);
+  if (process.env.MPI_DEBUG_CRASH) {
+    const c = setInterval(() => {
+      if (signIn.ready() && !crashed) { crashed = true; clearInterval(c); setTimeout(() => { log('debug: crashing the page'); site.cur().forcefullyCrashRenderer(); }, +process.env.MPI_DEBUG_CRASH * 1000); }
+    }, 500);
+  }
   const login = setInterval(() => {
-    if (signIn.formReady && signIn.phase === 'NEED_LOGIN') { clearInterval(login); signIn.login('tester', 'secret'); }
+    if (process.env.MPI_DEBUG_AUTO) { clearInterval(login); return; } // expect the remembered-password sign-in
+    if (signIn.formReady && signIn.phase === 'NEED_LOGIN') {
+      clearInterval(login);
+      if (process.env.MPI_DEBUG_REMEMBER) { store.set('user', 'tester'); savedLogin.save('secret'); log('debug: remembered=' + savedLogin.on()); }
+      signIn.login('tester', 'secret');
+    }
   }, 1000);
   setTimeout(() => { clearInterval(iv); clearInterval(login); fs.writeFileSync(path.join(dir, 'events.txt'), events.join('\n')); app.quit(); }, +(process.env.MPI_DEBUG_SECS || 45) * 1000);
 }

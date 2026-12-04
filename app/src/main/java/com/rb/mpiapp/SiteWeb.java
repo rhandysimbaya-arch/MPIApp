@@ -72,6 +72,7 @@ final class SiteWeb {
     private final List<WebView> popups = new ArrayList<>();
     private long lastPopupAt = 0;
     private int popupBurst = 0;
+    private boolean restarting = false;
 
     /** Why the last page failed to load, in plain words ("" when fine). */
     String loadError = "";
@@ -150,6 +151,18 @@ final class SiteWeb {
         cm.setAcceptThirdPartyCookies(web, true);
 
         web.setWebViewClient(new WebViewClient() {
+            // Android can stop the website's renderer (often to free memory in the background).
+            // Unhandled, that closes the whole app; instead start the screen over (it signs in again).
+            @Override
+            public boolean onRenderProcessGone(WebView v, android.webkit.RenderProcessGoneDetail d) {
+                host.log("website stopped (" + (d.didCrash() ? "crashed" : "closed by Android to free memory") + ") - restarting");
+                if (!restarting) {
+                    restarting = true;
+                    h.post(act::recreate);
+                }
+                return true;
+            }
+
             @Override
             public boolean shouldOverrideUrlLoading(WebView v, WebResourceRequest r) {
                 Uri u = r.getUrl();
