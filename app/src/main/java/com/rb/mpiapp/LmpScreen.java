@@ -284,6 +284,13 @@ public class LmpScreen extends FrameLayout {
         btnOlder.setText(busy ? "Loading..." : "Load older intervals");
     }
 
+    /** Final LMP forecast for the next intervals (null or empty = none). Call before setData. */
+    public void setForecast(List<Forecast.Point> points) {
+        chart.fc.clear();
+        if (points != null) chart.fc.addAll(points);
+        chart.fcSel = -1;
+    }
+
     public void setData(String node, List<Interval> data, boolean canOlder) {
         statusWrap.setVisibility(GONE);
         setOlderBusy(false);
@@ -334,7 +341,8 @@ public class LmpScreen extends FrameLayout {
         segLine.setTextColor(barMode ? GRAY : Color.WHITE);
         segBars.setBackground(barMode ? round(NAVY, 15) : null);
         segBars.setTextColor(barMode ? Color.WHITE : GRAY);
-        chartTitle.setText(barMode ? "LMPs per interval" : "Final LMP per interval");
+        chartTitle.setText(barMode ? "LMPs per interval"
+                : chart.fc.isEmpty() ? "Final LMP per interval" : "Final LMP  \u2022  dashed = forecast");
         chips.removeAllViews();
         if (barMode) {
             for (int i = 0; i < numericCols.size(); i++) {
@@ -540,6 +548,14 @@ public class LmpScreen extends FrameLayout {
     class ChartView extends View {
         private final List<Interval> data = new ArrayList<>();
         private int sel = -1;
+        final List<Forecast.Point> fc = new ArrayList<>();
+        int fcSel = -1;
+        private static final int ORANGE = 0xFFE87722, ORANGE_DARK = 0xFFB4570F;
+
+        /** Forecast points drawn after the real ones (line view only). */
+        private int fcCount() {
+            return bars ? 0 : fc.size();
+        }
         private boolean bars = false;
         private final List<String> cols = new ArrayList<>();
 
@@ -580,6 +596,7 @@ public class LmpScreen extends FrameLayout {
         private float xOf(int i) {
             int n = data.size();
             if (bars) return left() + (right() - left()) * (i + 0.5f) / Math.max(1, n);
+            n += fcCount();
             return n <= 1 ? (left() + right()) / 2 : left() + (right() - left()) * i / (n - 1f);
         }
 
@@ -597,7 +614,23 @@ public class LmpScreen extends FrameLayout {
                         best = i;
                     }
                 }
-                if (best >= 0) select(data.size() - 1 - best);
+                // a forecast point nearer than any real one?
+                int fb = -1;
+                for (int k = 0; k < fcCount(); k++) {
+                    float d = Math.abs(e.getX() - xOf(data.size() + k));
+                    if (d < bd) {
+                        bd = d;
+                        fb = k;
+                    }
+                }
+                if (fb >= 0) {
+                    fcSel = fcSel == fb ? -1 : fb;
+                    if (selected >= 0) select(selected); // clears the real selection
+                    invalidate();
+                } else if (best >= 0) {
+                    fcSel = -1;
+                    select(data.size() - 1 - best);
+                }
                 performClick();
                 return true;
             }
@@ -734,6 +767,19 @@ public class LmpScreen extends FrameLayout {
                 c.drawText("No data yet", w / 2, h / 2, p);
                 return;
             }
+            // forecast band drawn at most 60% of the data's own range beyond it, so it can't flatten the chart
+            int fn = fcCount();
+            double room = (mx - mn > 1e-9 ? mx - mn : Math.max(1, Math.abs(mx) * 0.1)) * 0.6;
+            double bLo = mn - room, bHi = mx + room;
+            double[] fv = new double[fn], flo = new double[fn], fhi = new double[fn];
+            for (int k = 0; k < fn; k++) {
+                Forecast.Point fp = fc.get(k);
+                fv[k] = fp.v;
+                flo[k] = Math.max(bLo, Math.min(fp.lo, fp.v));
+                fhi[k] = Math.min(bHi, Math.max(fp.hi, fp.v));
+                mn = Math.min(mn, flo[k]);
+                mx = Math.max(mx, fhi[k]);
+            }
             double span = mx - mn;
             if (span < 1e-9) span = Math.max(1, Math.abs(mx) * 0.1);
             mn -= span * 0.12;
@@ -799,8 +845,51 @@ public class LmpScreen extends FrameLayout {
                 p.setStyle(Paint.Style.FILL);
             }
 
+            // forecast: shaded likely range + dashed line from the newest real point
+            float[] fx = new float[fn];
+            if (fn > 0 && started) {
+                float lx = lastX, ly = Float.NaN;
+                for (int i = n - 1; i >= 0; i--) if (!Float.isNaN(ys[i])) { ly = ys[i]; break; }
+                Path band = new Path(), dash = new Path();
+                band.moveTo(lx, ly);
+                dash.moveTo(lx, ly);
+                for (int k = 0; k < fn; k++) {
+                    fx[k] = xOf(n + k);
+                    band.lineTo(fx[k], (float) (bottom - (fhi[k] - MN) / (MX - MN) * (bottom - top)));
+                    dash.lineTo(fx[k], (float) (bottom - (fv[k] - MN) / (MX - MN) * (bottom - top)));
+                }
+                for (int k = fn - 1; k >= 0; k--) band.lineTo(fx[k], (float) (bottom - (flo[k] - MN) / (MX - MN) * (bottom - top)));
+                band.close();
+                p.setStyle(Paint.Style.FILL);
+                p.setColor(0x29E87722);
+                c.drawPath(band, p);
+                p.setStyle(Paint.Style.STROKE);
+                p.setColor(ORANGE);
+                p.setStrokeWidth(dp(2.2f));
+                p.setPathEffect(new DashPathEffect(new float[]{dp(6), dp(5)}, 0));
+                c.drawPath(dash, p);
+                p.setPathEffect(null);
+                for (int k = 0; k < fn; k++) {
+                    float fy = (float) (bottom - (fv[k] - MN) / (MX - MN) * (bottom - top));
+                    boolean s = k == fcSel;
+                    p.setStyle(Paint.Style.FILL);
+                    p.setColor(Color.WHITE);
+                    c.drawCircle(fx[k], fy, dp(s ? 6 : 4.5f), p);
+                    p.setStyle(Paint.Style.STROKE);
+                    p.setStrokeWidth(dp(2));
+                    p.setColor(ORANGE);
+                    c.drawCircle(fx[k], fy, dp(s ? 6 : 4.5f), p);
+                    p.setStyle(Paint.Style.FILL);
+                    p.setTextAlign(Paint.Align.CENTER);
+                    p.setTextSize(dp(9));
+                    p.setColor(ORANGE_DARK);
+                    c.drawText(compact(fv[k]), fx[k], fy - dp(9), p);
+                }
+                p.setStyle(Paint.Style.FILL);
+            }
+
             // points, value labels, time labels
-            int tot = n;
+            int tot = n + fn;
             boolean roomy = tot <= 1 || (right - left) / (tot - 1f) >= dp(30);
             int every = roomy ? 1 : (int) Math.ceil(dp(30) / ((right - left) / Math.max(1, tot - 1f)));
             for (int i = 0; i < n; i++) {
@@ -819,6 +908,37 @@ public class LmpScreen extends FrameLayout {
                     p.setColor(isSel ? NAVY : GRAY);
                     c.drawText(data.get(i).clock(), xs[i], h - dp(8), p);
                 }
+            }
+
+            // forecast time labels (every other one when tight) and tooltip
+            for (int k = 0; k < fn && started; k++) {
+                if (k % every != 0 && k != fn - 1 && k != fcSel) continue;
+                p.setTextAlign(Paint.Align.CENTER);
+                p.setTextSize(dp(10));
+                p.setColor(k == fcSel ? ORANGE_DARK : 0xFF9AA5B1);
+                String tm = fc.get(k).time;
+                c.drawText(tm.substring(tm.lastIndexOf(' ') + 1), fx[k], h - dp(8), p);
+            }
+            if (fcSel >= 0 && fcSel < fn && started) {
+                Forecast.Point fp = fc.get(fcSel);
+                String l1 = "Forecast " + fp.time.substring(fp.time.lastIndexOf(' ') + 1);
+                String l2 = "\u2248 " + money.format(fp.v);
+                String l3 = "likely " + money.format(fp.lo) + " \u2013 " + money.format(fp.hi);
+                p.setTextSize(dp(11));
+                p.setTextAlign(Paint.Align.LEFT);
+                float tw = Math.max(p.measureText(l1), Math.max(p.measureText(l2), p.measureText(l3)));
+                float bw = tw + dp(16), bh = dp(52);
+                float bx = Math.max(left, Math.min(fx[fcSel] - bw / 2, right - bw));
+                RectF box = new RectF(bx, 0, bx + bw, bh);
+                p.setColor(ORANGE_DARK);
+                c.drawRoundRect(box, dp(8), dp(8), p);
+                p.setColor(0xD9FFFFFF);
+                c.drawText(l1, bx + dp(8), dp(15), p);
+                p.setColor(Color.WHITE);
+                p.setTypeface(Typeface.DEFAULT_BOLD);
+                c.drawText(l2, bx + dp(8), dp(31), p);
+                p.setTypeface(Typeface.DEFAULT);
+                c.drawText(l3, bx + dp(8), dp(46), p);
             }
 
             // tooltip for the selected interval

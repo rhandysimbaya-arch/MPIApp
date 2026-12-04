@@ -10,6 +10,8 @@ const store = require('./store');
 const settings = require('./settings');
 const alerts = require('./alerts');
 const savedLogin = require('./savedlogin');
+const history = require('./history');
+const { forecast, backfillTargets, parseKey } = require('./forecast');
 const { Site, BASE } = require('./site');
 const { SignIn } = require('./signin');
 const { Fetcher, LMP_PATH } = require('./fetcher');
@@ -101,6 +103,7 @@ function scheduleTick() {
 
 /** Every whole minute while LMPs are showing: move Interval End forward and re-read. */
 function tick() {
+  if (fetcher.busy && fetcher.kind === 'backfill') fetcher.cancel(); // live data always comes first
   if (fetcher.busy && Date.now() - fetcher.busySince > 180000) {
     log('LMP update stuck for 3 minutes - starting over');
     fetcher.cancel();
@@ -121,12 +124,44 @@ function tick() {
 function onRows(node, rows) {
   lmpRows = rows;
   lmpUpdatedAt = Date.now();
+  history.add(node, rows);
   send('lmp-data', {
-    node, rows,
+    node, rows, forecast: forecast(history.get(node)),
     info: 'Interval End ' + fetcher.target + '  •  Updated ' + fmtClock(lmpUpdatedAt) + '  •  auto every minute'
   });
+  setTimeout(backfillNext, 1500);
   const a = alerts.check(node, rows);
   if (a) ring(a.title, a.text);
+}
+
+// ------------------------------------------------------------------ history backfill
+// After each live read, fill missing history for the forecast from past Interval Ends, one read
+// at a time, while there is time left before the next minute's refresh.
+const tried = new Set();
+let backfillFails = 0;
+
+async function backfillNext() {
+  if (!signIn.ready() || !lmpFlow || fetcher.busy || backfillFails >= 3 || mode === 'web') return; // not while the user watches the site
+  if (settings.msToNextMinute() < 30000) return; // not enough time before the live refresh
+  const node = settings.priceNode();
+  const ie = backfillTargets(history.get(node)).find((x) => !tried.has(node + '|' + x));
+  if (!ie) return;
+  tried.add(node + '|' + ie);
+  log('history: reading Interval End ' + ie);
+  const rows = await fetcher.backfill(ie);
+  const end = parseKey(ie);
+  // the site must have answered for that time (some rows within the 30 minutes up to it)
+  const ok = rows && rows.some((r) => { const t = parseKey(r.time); return t <= end && t > end - 35 * 60000; });
+  if (!ok) {
+    backfillFails++;
+    log('history: no data for ' + ie + (backfillFails >= 3 ? ' - stopping history reads for now' : ''));
+    return;
+  }
+  backfillFails = 0;
+  history.add(node, rows);
+  log('history: saved ' + rows.length + ' intervals for ' + ie);
+  if (lmpRows.length && node === settings.priceNode()) send('lmp-forecast', { forecast: forecast(history.get(node)) });
+  setTimeout(backfillNext, 500);
 }
 
 async function onFail(msg, silent) {
@@ -278,6 +313,7 @@ function createWindow() {
     busyDialog: () => sslDialogOpen || certPicking,
     showWebsite: () => setMode('web'),
     onSignedIn: (first) => {
+      if (first) { tried.clear(); backfillFails = 0; }
       menuState();
       if (first && store.get('autoLmp', true)) {
         log('auto-opening DIPC LMPs');
@@ -439,7 +475,10 @@ function debugShots() {
   setTimeout(() => shot('2-login-ready'), 4500);
   setTimeout(() => { signIn.stop(); setMode('lmp'); send('lmp-loading', { msg: 'Filtering to 14SRL_T1L1...' }); }, 5000);
   setTimeout(() => shot('3-loading'), 6000);
-  setTimeout(() => send('lmp-data', { node: '14SRL_T1L1', rows: sample, info: 'Interval End 12/03/2026 16:00  \u2022  Updated 3:41 PM  \u2022  auto every minute' }), 6500);
+  const h = {};
+  sample.forEach((r) => { h[r.time] = r.fin; });
+  const fcSample = forecast(h);
+  setTimeout(() => send('lmp-data', { node: '14SRL_T1L1', rows: sample, forecast: fcSample, info: 'Interval End 12/03/2026 16:00  \u2022  Updated 3:41 PM  \u2022  auto every minute' }), 6500);
   setTimeout(() => shot('4-dashboard'), 7500);
   setTimeout(() => ring('Final LMP above your cap', '14SRL_T1L1\n15:40  Final LMP \u20B15,446.67  (cap \u20B15,000.00)'), 8000);
   setTimeout(() => shot('5-alarm'), 9000);

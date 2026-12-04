@@ -19,6 +19,8 @@ let state = { webMode: false, autoLmp: true, keepOn: false, node: '14SRL_T1L1', 
 let rows = [];            // newest first
 let numericCols = [];
 let selected = -1;        // index into rows
+let fc = null;            // Final LMP forecast { points: [{ time, v, lo, hi }] } or null
+let fcSel = -1;           // selected forecast point
 let barMode = localStorage.getItem('bars') === '1';
 let formReady = false, hintTap = false;
 
@@ -140,6 +142,8 @@ mpi.on('lmp-info', (d) => { $('info').textContent = d.text; });
 mpi.on('lmp-data', (d) => {
   $('lmpStatus').classList.add('hidden');
   rows = d.rows;
+  fc = d.forecast || null;
+  fcSel = -1;
   if (selected >= rows.length) selected = -1;
   $('info').textContent = d.info;
   numericCols = [];
@@ -151,6 +155,7 @@ mpi.on('lmp-data', (d) => {
   }
   render(d.node);
 });
+mpi.on('lmp-forecast', (d) => { fc = d.forecast || null; fcSel = -1; setBars(barMode); });
 $('btnTry').onclick = () => mpi.send('open-lmp');
 $('btnSiteView').onclick = () => mpi.send('show', { mode: 'web' });
 $('btnChange').onclick = nodeDialog;
@@ -162,7 +167,8 @@ function setBars(b) {
   localStorage.setItem('bars', b ? '1' : '0');
   $('segLine').classList.toggle('on', !b);
   $('segBars').classList.toggle('on', b);
-  $('chartTitle').textContent = b ? 'LMPs per interval' : 'Final LMP per interval';
+  $('chartTitle').textContent = b ? 'LMPs per interval'
+    : 'Final LMP per interval' + (fc ? '  •  dashed = forecast, shaded = likely range' : '');
   $('legend').innerHTML = b ? numericCols.map((k, i) => '<span style="color:' + PALETTE[i % PALETTE.length] + '">■ ' + esc(k) + '</span>').join('') : '';
   drawChart();
 }
@@ -231,6 +237,7 @@ function buildTable() {
 }
 
 function select(i) {
+  fcSel = -1;
   selected = selected === i ? -1 : i;
   drawChart();
   buildTable();
@@ -239,7 +246,7 @@ function select(i) {
 // ------------------------------------------------------------------ chart (canvas)
 
 const canvas = $('chart');
-let hitXs = [];
+let hitXs = [], fcHitXs = [];
 
 function drawChart() {
   const dpr = window.devicePixelRatio || 1;
@@ -255,6 +262,7 @@ function drawChart() {
   const sel = selected < 0 ? -1 : n - 1 - selected;
   const left = 56, right = W - 16, top = 40, bottom = H - 28;
   hitXs = [];
+  fcHitXs = [];
   const cols = barMode ? numericCols : ['__fin'];
   const val = (it, k) => (k === '__fin' ? it.fin : num(it.cols[k]));
   let mn = barMode ? 0 : Infinity, mx = -Infinity;
@@ -263,6 +271,11 @@ function drawChart() {
     c.fillStyle = '#6B7685'; c.textAlign = 'center'; c.fillText('No data yet', W / 2, H / 2);
     return;
   }
+  // forecast band is drawn at most 60% of the data's own range beyond it, so it can't flatten the chart
+  const room = (mx - mn || Math.abs(mx) * 0.1 || 1) * 0.6, bLo = mn - room, bHi = mx + room;
+  const fpts = (!barMode && fc ? fc.points : []).map((p) => ({ time: p.time, v: p.v, rawLo: p.lo, rawHi: p.hi,
+    lo: Math.max(bLo, Math.min(p.lo, p.v)), hi: Math.min(bHi, Math.max(p.hi, p.v)) }));
+  fpts.forEach((p) => { mn = Math.min(mn, p.lo, p.v); mx = Math.max(mx, p.hi, p.v); });
   if (!barMode) { let span = mx - mn; if (span < 1e-9) span = Math.max(1, Math.abs(mx) * 0.1); mn -= span * 0.12; mx += span * 0.12; }
   else { if (mx - mn < 1e-9) mx = mn + 1; mx += (mx - mn) * 0.08; }
   const y = (v) => bottom - (v - mn) / (mx - mn) * (bottom - top);
@@ -301,7 +314,9 @@ function drawChart() {
       c.fillText(clock(it.time), left + slot * (i + 0.5), H - 8);
     });
   } else {
-    const xs = data.map((_, i) => (n <= 1 ? (left + right) / 2 : left + (right - left) * i / (n - 1)));
+    const tot = n + fpts.length; // forecast points continue to the right
+    const xAt = (i) => (tot <= 1 ? (left + right) / 2 : left + (right - left) * i / (tot - 1));
+    const xs = data.map((_, i) => xAt(i));
     hitXs = xs;
     const ys = data.map((it) => (isNaN(it.fin) ? NaN : y(it.fin)));
     if (sel >= 0) { c.strokeStyle = 'rgba(15,66,113,.25)'; c.lineWidth = 2; c.beginPath(); c.moveTo(xs[sel], top - 8); c.lineTo(xs[sel], bottom); c.stroke(); }
@@ -314,7 +329,27 @@ function drawChart() {
       c.beginPath(); pts.forEach((p, i) => (i ? c.lineTo(p[0], p[1]) : c.moveTo(p[0], p[1])));
       c.strokeStyle = '#0F4271'; c.lineWidth = 2.5; c.lineJoin = 'round'; c.stroke();
     }
-    const slot = (right - left) / Math.max(1, n - 1), ev = every(slot);
+    // forecast: shaded likely range + dashed line from the newest real point
+    if (fpts.length && pts.length) {
+      const [lx, ly] = pts[pts.length - 1];
+      const fx = fpts.map((_, k) => xAt(n + k));
+      c.beginPath(); c.moveTo(lx, ly);
+      fpts.forEach((p, k) => c.lineTo(fx[k], y(p.hi)));
+      for (let k = fpts.length - 1; k >= 0; k--) c.lineTo(fx[k], y(fpts[k].lo));
+      c.closePath(); c.fillStyle = 'rgba(232,119,34,.16)'; c.fill();
+      c.beginPath(); c.moveTo(lx, ly); fpts.forEach((p, k) => c.lineTo(fx[k], y(p.v)));
+      c.setLineDash([6, 5]); c.strokeStyle = '#E87722'; c.lineWidth = 2.2; c.stroke(); c.setLineDash([]);
+      c.textAlign = 'center';
+      fpts.forEach((p, k) => {
+        const s = k === fcSel;
+        c.fillStyle = '#fff'; c.beginPath(); c.arc(fx[k], y(p.v), s ? 6 : 4.5, 0, 7); c.fill();
+        c.strokeStyle = '#E87722'; c.lineWidth = 2; c.beginPath(); c.arc(fx[k], y(p.v), s ? 6 : 4.5, 0, 7); c.stroke();
+        c.fillStyle = '#B4570F'; c.font = '10px Segoe UI, Arial'; c.fillText(compact(p.v), fx[k], y(p.v) - 10);
+        c.font = '11px Segoe UI, Arial'; c.fillStyle = s ? '#B4570F' : '#9AA5B1'; c.fillText(clock(p.time), fx[k], H - 8);
+      });
+      fcHitXs = fx;
+    }
+    const slot = (right - left) / Math.max(1, tot - 1), ev = every(slot);
     c.textAlign = 'center';
     data.forEach((it, i) => {
       if (isNaN(ys[i])) return;
@@ -326,6 +361,20 @@ function drawChart() {
         c.font = '11px Segoe UI, Arial'; c.fillStyle = s ? '#0F4271' : '#6B7685'; c.fillText(clock(it.time), xs[i], H - 8);
       }
     });
+  }
+
+  // forecast tooltip
+  if (!barMode && fcSel >= 0 && fpts[fcSel]) {
+    const p = fpts[fcSel];
+    const lines = ['Forecast ' + p.time, 'Final LMP ≈ ' + money(p.v), 'likely ' + money(p.rawLo) + ' – ' + money(p.rawHi)];
+    c.font = '12px Segoe UI, Arial';
+    const tw = Math.max(...lines.map((l) => c.measureText(l).width)) + 18, th = lines.length * 16 + 10;
+    const cx = fcHitXs[fcSel];
+    let bx = cx - 12 - tw; if (bx < left) bx = Math.min(right - tw, cx + 12);
+    c.fillStyle = '#B4570F';
+    c.beginPath(); c.roundRect ? c.roundRect(bx, 2, tw, th, 8) : c.rect(bx, 2, tw, th); c.fill();
+    c.textAlign = 'left';
+    lines.forEach((l, i) => { c.font = (i === 1 ? 'bold ' : '') + '12px Segoe UI, Arial'; c.fillStyle = i === 0 ? 'rgba(255,255,255,.85)' : '#fff'; c.fillText(l, bx + 9, 19 + i * 16); });
   }
 
   // tooltip
@@ -352,6 +401,12 @@ function drawChart() {
 canvas.addEventListener('click', (e) => {
   if (!hitXs.length) return;
   const x = e.offsetX;
+  // a forecast point nearer than any real one?
+  let fb = -1;
+  fcHitXs.forEach((fx, k) => { if (fb < 0 || Math.abs(fx - x) < Math.abs(fcHitXs[fb] - x)) fb = k; });
+  if (fb >= 0 && Math.abs(fcHitXs[fb] - x) < Math.min(...hitXs.map((hx) => Math.abs(hx - x)))) {
+    selected = -1; fcSel = fcSel === fb ? -1 : fb; drawChart(); buildTable(); return;
+  }
   let best = 0;
   hitXs.forEach((hx, i) => { if (Math.abs(hx - x) < Math.abs(hitXs[best] - x)) best = i; });
   select(rows.length - 1 - best);

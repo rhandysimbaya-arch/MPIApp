@@ -25,6 +25,33 @@ class Fetcher {
   open() { this._run(false); }      // visible run
   refresh() { this._run(true); }    // background refresh every minute
 
+  /**
+   * History backfill: reads one past Interval End on the DIPC LMPs page that is already open and
+   * returns its rows (or null). Never shown on screen; the next live refresh sets the page back.
+   */
+  async backfill(intervalEnd) {
+    this.busy = true;
+    this.busySince = Date.now();
+    this.silent = true;
+    this.kind = 'backfill';
+    const t = ++this.token;
+    const site = this.h.site;
+    try {
+      await site.inject();
+      const here = await site.js('__mpi.isLmpPage()');
+      this._check(t);
+      if (!(here && here.ok)) return null; // only from the LMP page; never navigates for backfill
+      await this._intervalEnd(t, intervalEnd);
+      const node = settings.priceNode();
+      await this._filterNode(node, t);
+      return await this._readRows(node, t);
+    } catch (e) {
+      return null;
+    } finally {
+      if (t === this.token) { this.busy = false; this.silent = false; this.kind = ''; }
+    }
+  }
+
   /** Plain menu navigation for other pages (e.g. Status). Cancels any LMP run. */
   async navigate(path) {
     this.busy = false;
@@ -36,6 +63,7 @@ class Fetcher {
   _progress(msg) { if (!this.silent) this.h.progress(msg); }
 
   async _run(quiet) {
+    this.kind = 'live';
     this.busy = true;
     this.busySince = Date.now();
     this.silent = quiet;
@@ -129,9 +157,9 @@ class Fetcher {
     this.h.log('opened ' + path[path.length - 1]);
   }
 
-  async _intervalEnd(t) {
-    const want = settings.targetIntervalEnd();
-    this.target = want;
+  async _intervalEnd(t, override) {
+    const want = override || settings.targetIntervalEnd();
+    if (!override) this.target = want;
     this._progress('Setting Interval End to ' + want + '...');
     for (let tries = 0; tries <= 5; tries++) {
       this._check(t);

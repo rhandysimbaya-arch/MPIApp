@@ -239,6 +239,10 @@ public class MainActivity extends AppCompatActivity implements SignInFlow.Host {
 
     @Override
     public void onSignedIn(boolean first) {
+        if (first) {
+            backfillTried.clear();
+            backfillFails = 0;
+        }
         if (first && prefs.getBoolean("autoLmp", true)) {
             ev("auto-opening DIPC LMPs");
             show(homeScreen());
@@ -525,6 +529,7 @@ public class MainActivity extends AppCompatActivity implements SignInFlow.Host {
         public void run() {
             h.removeCallbacks(this);
             boolean showing = screen == Screen.LMP || (webMode() && screen == Screen.WEB);
+            if (fetcher().backfilling()) fetcher().cancel(); // live data always comes first
             if (fetcher().busy() && fetcher().busyMs() > 180000) {
                 ev("LMP update stuck for 3 minutes - starting over");
                 fetcher().cancel();
@@ -546,10 +551,60 @@ public class MainActivity extends AppCompatActivity implements SignInFlow.Host {
     private void onLmpRows(String node, List<LmpScreen.Interval> fresh) {
         lmpRows.clear();
         lmpRows.addAll(fresh);
+        LmpHistory.add(this, node, fresh);
+        lmpScreen.setForecast(Forecast.forecast(LmpHistory.get(this, node)));
         lmpScreen.setData(node, lmpRows, false);
         lmpUpdatedAt = System.currentTimeMillis();
         lmpInfo();
         PriceAlerts.check(this, node, lmpRows);
+        h.postDelayed(this::backfillNext, 1500);
+    }
+
+    // ------------------------------------------------------------------ history backfill
+    // After each live read, fill missing history for the forecast from past Interval Ends, one
+    // read at a time, while there is time left before the next minute's refresh.
+    private final java.util.Set<String> backfillTried = new java.util.HashSet<>();
+    private int backfillFails = 0;
+
+    private void backfillNext() {
+        if (!signIn.ready() || !lmpFlow || fetcher().busy() || backfillFails >= 3) return;
+        if (screen != Screen.LMP) return; // not while the user is looking at the website
+        if (LmpSettings.msToNextMinute() < 30000) return; // not enough time before the live refresh
+        final String node = priceNode();
+        String ie = null;
+        for (String x : Forecast.backfillTargets(LmpHistory.get(this, node), System.currentTimeMillis())) {
+            if (!backfillTried.contains(node + "|" + x)) {
+                ie = x;
+                break;
+            }
+        }
+        if (ie == null) return;
+        final String target = ie;
+        backfillTried.add(node + "|" + target);
+        ev("history: reading Interval End " + target);
+        fetcher().backfill(target, rows -> {
+            long end = Forecast.parseKey(target);
+            boolean ok = false;
+            if (rows != null) {
+                for (LmpScreen.Interval r : rows) {
+                    long t = Forecast.parseKey(r.time);
+                    if (t <= end && t > end - 35 * 60000L) ok = true;
+                }
+            }
+            if (!ok) {
+                backfillFails++;
+                ev("history: no data for " + target + (backfillFails >= 3 ? " - stopping history reads for now" : ""));
+                return;
+            }
+            backfillFails = 0;
+            LmpHistory.add(this, node, rows);
+            ev("history: saved " + rows.size() + " intervals for " + target);
+            if (!lmpRows.isEmpty() && node.equals(priceNode())) {
+                lmpScreen.setForecast(Forecast.forecast(LmpHistory.get(this, node)));
+                lmpScreen.setData(node, lmpRows, false);
+            }
+            h.postDelayed(this::backfillNext, 500);
+        });
     }
 
     private void lmpInfo() {

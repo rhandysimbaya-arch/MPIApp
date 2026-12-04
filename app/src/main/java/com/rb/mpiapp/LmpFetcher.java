@@ -25,6 +25,11 @@ final class LmpFetcher {
         void failed(String msg, boolean silent);
     }
 
+    /** Result of a history backfill read: the rows, or null when it didn't work. */
+    interface BackfillDone {
+        void done(List<LmpScreen.Interval> rows);
+    }
+
     /** Result of plain menu navigation (no data reading). */
     interface NavDone {
         void done(boolean ok, String missingItem);
@@ -39,6 +44,9 @@ final class LmpFetcher {
     private int token = 0;
     private int navDelay = 1500, navAttempt = 0;
     private boolean busy = false, silent = false;
+    // set while a history backfill read runs (a past Interval End; nothing is shown on screen)
+    private String backfillIe = null;
+    private BackfillDone backfillDone = null;
     private String target = "";
 
     LmpFetcher(Context ctx, SiteBridge site, Listener out) {
@@ -66,6 +74,38 @@ final class LmpFetcher {
     void cancel() {
         token++;
         busy = false;
+        backfillIe = null; // a cancelled backfill just stops (no result)
+        backfillDone = null;
+    }
+
+    boolean backfilling() {
+        return busy && backfillIe != null;
+    }
+
+    /**
+     * History backfill: reads one past Interval End on the DIPC LMPs page that is already open
+     * (never navigates for it). The next live refresh sets the page back to the current time.
+     */
+    void backfill(String intervalEnd, BackfillDone done) {
+        busy = true;
+        busySince = System.currentTimeMillis();
+        silent = true;
+        backfillIe = intervalEnd;
+        backfillDone = done;
+        final int t = ++token;
+        site.inject();
+        site.js("__mpi.isLmpPage()", o -> {
+            if (t != token) return;
+            if (o != null && o.optBoolean("ok")) applyIntervalEnd(0, t);
+            else fail("not on DIPC LMPs");
+        });
+    }
+
+    private void endBackfill(List<LmpScreen.Interval> rows) {
+        BackfillDone d = backfillDone;
+        backfillIe = null;
+        backfillDone = null;
+        if (d != null) d.done(rows);
     }
 
     // ------------------------------------------------------------------ entry points
@@ -81,6 +121,8 @@ final class LmpFetcher {
     }
 
     private void start(boolean quiet) {
+        backfillIe = null;
+        backfillDone = null;
         busy = true;
         busySince = System.currentTimeMillis();
         silent = quiet;
@@ -179,8 +221,8 @@ final class LmpFetcher {
 
     private void applyIntervalEnd(int tries, int t) {
         if (t != token) return;
-        final String want = LmpSettings.targetIntervalEnd();
-        target = want;
+        final String want = backfillIe != null ? backfillIe : LmpSettings.targetIntervalEnd();
+        if (backfillIe == null) target = want;
         progress("Setting Interval End to " + want + "...");
         site.inject();
         site.js("__mpi.setIntervalEnd(" + JSONObject.quote(want) + ")", o -> {
@@ -270,7 +312,8 @@ final class LmpFetcher {
                 } else {
                     busy = false;
                     silent = false;
-                    out.rows(node, fresh);
+                    if (backfillIe != null) endBackfill(fresh);
+                    else out.rows(node, fresh);
                 }
             } else if (tries < 20) {
                 site.handler().postDelayed(() -> readRows(node, tries + 1, t), 1000);
@@ -290,6 +333,10 @@ final class LmpFetcher {
         boolean wasSilent = silent;
         busy = false;
         silent = false;
+        if (backfillIe != null) {
+            endBackfill(null); // backfill problems are never shown
+            return;
+        }
         out.failed(msg, wasSilent);
     }
 }
