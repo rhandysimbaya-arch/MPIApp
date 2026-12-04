@@ -148,6 +148,11 @@ class SignIn {
 
   async poll() {
     if (this.phase === 'READY') return;
+    try { await this.pollOnce(); } catch (e) { this.h.log('sign-in check error: ' + (e && e.message)); }
+    if (this.phase !== 'READY') this.schedule(1500);
+  }
+
+  async pollOnce() {
     await this.h.site.inject();
     const o = await this.h.site.js('__mpi.state()');
     if (process.env.MPI_DEBUG_FLOW) this.h.log('poll ' + this.phase + ' ' + JSON.stringify(o));
@@ -172,7 +177,6 @@ class SignIn {
       if (this.phase === 'NEED_LOGIN') this.updateReadiness(o);
       if (app) { this.h.log('main page detected - showing it'); this.signedIn(); }
     }
-    if (this.phase !== 'READY') this.schedule(1500);
   }
 
   signedIn() {

@@ -28,7 +28,8 @@ class Site {
   }
 
   _prefs() {
-    return { partition: PARTITION, backgroundThrottling: false, contextIsolation: true, sandbox: true };
+    return { partition: PARTITION, backgroundThrottling: false, contextIsolation: true, sandbox: true,
+      preload: path.join(__dirname, 'site-preload.js') };
   }
 
   _makeView(options) {
@@ -55,6 +56,8 @@ class Site {
       };
     });
     wc.on('did-start-loading', () => { this.loadError = ''; });
+    // the site uses "leave this page?" handlers; never let them block a navigation or close
+    wc.on('will-prevent-unload', (e) => e.preventDefault());
     wc.on('dom-ready', () => { this.ev.log('page ready ' + wc.getURL()); this.ev.onPageFinished(wc); });
     wc.on('did-finish-load', () => {
       this.ev.log('page finished ' + wc.getURL());
@@ -71,9 +74,20 @@ class Site {
     wc.on('close', () => this._forget(v)); // window.close() from the page
   }
 
+  _alive(v) {
+    try { return !!v && !v.webContents.isDestroyed(); } catch (e) { return false; }
+  }
+
   _forget(v) {
     const i = this.views.indexOf(v);
-    if (i <= 0) return; // never drop the main view
+    if (i === 0) {
+      // the site closed its sign-in window (it does that after opening its main window)
+      try { this.win.removeBrowserView(v); } catch (e) { /* gone */ }
+      this.ev.log('sign-in window closed by the site');
+      this.ev.onWindowsChanged(false);
+      return;
+    }
+    if (i < 0) return;
     this.views.splice(i, 1);
     try { this.win.removeBrowserView(v); } catch (e) { /* window closing */ }
     try { if (!v.webContents.isDestroyed()) v.webContents.close(); } catch (e) { /* already gone */ }
@@ -82,21 +96,39 @@ class Site {
   }
 
   /** The window the user is looking at: the newest pop-up, or the main view. */
-  curView() { return this.views[this.views.length - 1]; }
+  curView() {
+    for (let i = this.views.length - 1; i >= 0; i--) if (this._alive(this.views[i])) return this.views[i];
+    return this._mainView();
+  }
   cur() { return this.curView().webContents; }
-  hasPopups() { return this.views.length > 1; }
-  windowCount() { return this.views.length; }
+  hasPopups() { return this.views.filter((v) => this._alive(v)).length > 1; }
+  windowCount() { return this.views.filter((v) => this._alive(v)).length; }
+
+  /** The main view, made again if the site closed it. */
+  _mainView() {
+    if (!this._alive(this.views[0])) {
+      const v = new BrowserView({ webPreferences: this._prefs() });
+      v.setBackgroundColor('#FFFFFFFF');
+      try { this.win.addBrowserView(v); v.setBounds(this.bounds); } catch (e) { /* window closing */ }
+      this.views[0] = v;
+      this._wire(v);
+    }
+    this.main = this.views[0];
+    return this.main;
+  }
 
   closeAllPopups() { while (this.views.length > 1) this._forget(this.views[this.views.length - 1]); }
 
   setBounds(b) {
     this.bounds = b;
-    for (const v of this.views) v.setBounds(b);
+    for (const v of this.views) { try { if (this._alive(v)) v.setBounds(b); } catch (e) { /* closing */ } }
   }
 
-  stop() { try { this.main.webContents.stop(); } catch (e) { /* closing */ } }
+  stop() { try { this._mainView().webContents.stop(); } catch (e) { /* closing */ } }
 
-  load(url) { return this.main.webContents.loadURL(url || BASE).catch(() => {}); }
+  load(url) {
+    try { return this._mainView().webContents.loadURL(url || BASE).catch(() => {}); } catch (e) { return Promise.resolve(); }
+  }
 
   /** Makes sure mpi.js is loaded in the current window. */
   async inject() {
@@ -120,7 +152,7 @@ class Site {
     }
   }
 
-  progressDone() { return !this.cur().isLoading(); }
+  progressDone() { try { return !this.cur().isLoading(); } catch (e) { return true; } }
 }
 
 module.exports = { Site, BASE, PARTITION };

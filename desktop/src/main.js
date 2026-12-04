@@ -330,8 +330,16 @@ ipcMain.on('cert-reset', () => {
   toast("You'll be asked for your certificate again");
   site.load(BASE);
 });
+process.on('unhandledRejection', (e) => log('app error: ' + (e && e.message ? e.message : e)));
+process.on('uncaughtException', (e) => log('app error: ' + (e && e.message ? e.message : e)));
+
 ipcMain.on('test', async () => {
   toast('Testing connection...');
+  try { await runTest(); } catch (e) {
+    send('message', { title: 'Connection test', text: 'Test error: ' + (e && e.message) + '\n\nEvents:\n' + events.join('\n') });
+  }
+});
+async function runTest() {
   const cur = site.cur();
   const page = await site.js('(function(){var d=document;return JSON.stringify({title:d.title,url:location.href,'
     + 'text:(d.body?d.body.innerText:"").replace(/\\s+/g," ").trim().substring(0,500)})})()');
@@ -345,7 +353,7 @@ ipcMain.on('test', async () => {
     + (site.loadError ? '\n' + site.loadError : '') + '\n\nEvents:\n' + events.join('\n')
     + '\n\nPage content:\n' + (page ? 'title: ' + page.title + '\ntext: ' + page.text : '(no page)');
   send('message', { title: 'Connection test', text });
-});
+}
 ipcMain.on('site-menus', async () => {
   const o = await site.js('__mpi.menus()');
   send('message', { title: 'Site menu items', text: o && o.items && o.items.length ? o.items.map((i) => '• ' + i).join('\n') : 'No menu items visible.' });
