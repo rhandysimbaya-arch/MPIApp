@@ -488,6 +488,10 @@
           return Math.round(c.getBoundingClientRect().left) + (f ? ':' + f.tagName.toLowerCase() : ':-');
         });
         if (fc.length) out.push('filter cells: ' + fc.join(' '));
+        var trs = [].filter.call(d.querySelectorAll('tr'), function (tr) { return tr.cells && tr.cells.length >= 6 && vis(tr); });
+        var nodes = ((d.body && d.body.innerText) || '').match(/\b\d{2}[A-Z][A-Z0-9]+_[A-Z0-9]+\b/g) || [];
+        out.push('data: rows(6+ cells)=' + trs.length + ' node names=' + nodes.length + (nodes.length ? ' e.g. ' + nodes.slice(0, 3).join(',') : '')
+          + (trs[1] ? ' row2="' + short(trs[1].innerText, 120) + '"' : ''));
         var hs = [];
         [].forEach.call(d.querySelectorAll('th,[role=columnheader],.dgrid-cell,.dojoxGridCell,td'), function (e) {
           var t = short(e.innerText || e.textContent, 30);

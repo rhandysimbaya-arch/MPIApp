@@ -158,12 +158,15 @@ class Fetcher {
       if (l && l.items && l.items.length) break;
       await sleep(1000);
     }
-    const open = await site.js('__mpi.inlineOpen()');
-    this._check(t);
-    if (!(open && open.ok)) {
+    // The grid may still be redrawing after Apply and swallow the click, so check and click again.
+    for (let clicks = 0; clicks < 3; clicks++) {
+      let open = await site.js('__mpi.inlineOpen()');
+      for (let w = 0; w < 4 && !(open && open.ok) && clicks > 0; w++) { await sleep(1000); open = await site.js('__mpi.inlineOpen()'); }
+      this._check(t);
+      if (open && open.ok) break;
       const f = await site.js('__mpi.clickFunnel()');
       this.h.log('funnel: ' + JSON.stringify(f));
-      await sleep(900);
+      await sleep(1200);
     }
     for (let tries = 0; tries <= 3; tries++) {
       this._check(t);
