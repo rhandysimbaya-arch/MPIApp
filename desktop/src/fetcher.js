@@ -88,10 +88,23 @@ class Fetcher {
 
   /** Clicks one menu label at a time, retrying while the site builds its menus. */
   async _walk(path, t, delay) {
-    for (const label of path) {
+    // the site's drop-down menus close when their window loses focus, so give it focus meanwhile
+    this.h.site.focusPage();
+    try { await this._walkPath(path, t, delay); } finally { this.h.site.focusApp(); }
+  }
+
+  async _walkPath(path, t, delay) {
+    for (let idx = 0; idx < path.length; idx++) {
+      const label = path[idx];
       let ok = false;
       for (let tries = 0; tries <= 25 && !ok; tries++) {
         this._check(t);
+        // a sub-menu item still missing: its menu probably closed, so open the parent menu again
+        if (idx > 0 && tries > 0 && tries % 4 === 0) {
+          await this.h.site.js('__mpi.clickText(' + JSON.stringify(path[idx - 1]) + ')');
+          this.h.log('reopening menu: ' + path[idx - 1]);
+          await sleep(1200);
+        }
         await this.h.site.inject();
         const o = await this.h.site.js('__mpi.clickText(' + JSON.stringify(label) + ')');
         this._check(t);

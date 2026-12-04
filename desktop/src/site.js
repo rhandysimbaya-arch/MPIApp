@@ -155,6 +155,9 @@ class Site {
     }
   }
 
+  focusPage() { try { this.cur().focus(); } catch (e) { /* closing */ } }
+  focusApp() { try { if (this.appFocus) this.appFocus(); } catch (e) { /* closing */ } }
+
   progressDone() { try { return !this.cur().isLoading(); } catch (e) { return true; } }
 }
 

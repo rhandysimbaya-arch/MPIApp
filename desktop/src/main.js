@@ -235,6 +235,7 @@ function createWindow() {
     onTitle: (t) => { if (mode === 'web') send('title', { title: t || 'MPI UIP', subtitle: 'Website view' }); }
   });
 
+  site.appFocus = () => { if (ui && !ui.webContents.isDestroyed()) ui.webContents.focus(); };
   ui = new BrowserView({
     webPreferences: { preload: path.join(__dirname, 'preload.js'), contextIsolation: true, sandbox: true, backgroundThrottling: false }
   });
