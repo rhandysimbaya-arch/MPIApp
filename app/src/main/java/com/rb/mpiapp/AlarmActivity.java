@@ -42,21 +42,22 @@ public class AlarmActivity extends Activity {
                     | WindowManager.LayoutParams.FLAG_TURN_SCREEN_ON);
         }
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
-        getWindow().setStatusBarColor(0xFF071E36);
-        getWindow().setNavigationBarColor(0xFF071E36);
+        setFinishOnTouchOutside(false); // only Dismiss stops the alarm
 
+        // a rounded card (the window itself floats, see Theme.Mpi.AlarmPopup)
         FrameLayout root = new FrameLayout(this);
         GradientDrawable bg = new GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,
                 new int[]{0xFF2B6CA8, 0xFF0F4271, 0xFF071E36});
+        bg.setCornerRadius(dp(24));
         root.setBackground(bg);
 
         LinearLayout col = new LinearLayout(this);
         col.setOrientation(LinearLayout.VERTICAL);
         col.setGravity(Gravity.CENTER_HORIZONTAL);
-        col.setPadding(dp(28), dp(72), dp(28), dp(40));
-        root.addView(col, new FrameLayout.LayoutParams(-1, -1));
+        col.setPadding(dp(22), dp(22), dp(22), dp(18));
+        root.addView(col, new FrameLayout.LayoutParams(-1, -2));
 
-        tvClock = text("", 56, Color.WHITE, false);
+        tvClock = text("", 34, Color.WHITE, false);
         tvClock.setTypeface(Typeface.create("sans-serif-light", Typeface.NORMAL));
         col.addView(tvClock);
         TextView app = text("MPI UIP • DIPC LMP", 13, 0xCCFFFFFF, true);
@@ -65,8 +66,8 @@ public class AlarmActivity extends Activity {
 
         // pulsing bell
         FrameLayout bellWrap = new FrameLayout(this);
-        LinearLayout.LayoutParams bwp = new LinearLayout.LayoutParams(dp(150), dp(150));
-        bwp.topMargin = dp(48);
+        LinearLayout.LayoutParams bwp = new LinearLayout.LayoutParams(dp(96), dp(96));
+        bwp.topMargin = dp(16);
         col.addView(bellWrap, bwp);
         ImageView ring = new ImageView(this);
         GradientDrawable rc = new GradientDrawable();
@@ -81,38 +82,37 @@ public class AlarmActivity extends Activity {
         bc.setShape(GradientDrawable.OVAL);
         bc.setColor(0xFFC62828);
         bell.setBackground(bc);
-        bell.setPadding(dp(26), dp(26), dp(26), dp(26));
-        FrameLayout.LayoutParams blp = new FrameLayout.LayoutParams(dp(104), dp(104));
+        bell.setPadding(dp(16), dp(16), dp(16), dp(16));
+        FrameLayout.LayoutParams blp = new FrameLayout.LayoutParams(dp(66), dp(66));
         blp.gravity = Gravity.CENTER;
         bellWrap.addView(bell, blp);
         pulse(ring);
         shake(bell);
 
-        tvTitle = text("", 26, Color.WHITE, true);
+        tvTitle = text("", 20, Color.WHITE, true);
         tvTitle.setGravity(Gravity.CENTER);
-        tvTitle.setPadding(0, dp(36), 0, dp(10));
+        tvTitle.setPadding(0, dp(14), 0, dp(6));
         col.addView(tvTitle);
-        tvText = text("", 16, 0xE6FFFFFF, false);
+        tvText = text("", 14, 0xE6FFFFFF, false);
         tvText.setGravity(Gravity.CENTER);
         tvText.setLineSpacing(dp(4), 1f);
         col.addView(tvText);
 
-        LinearLayout spacer = new LinearLayout(this);
-        col.addView(spacer, new LinearLayout.LayoutParams(1, 0, 1));
-
-        TextView dismiss = text("Dismiss", 20, 0xFF0F4271, true);
+        TextView dismiss = text("Dismiss", 17, 0xFF0F4271, true);
         dismiss.setGravity(Gravity.CENTER);
         GradientDrawable db = new GradientDrawable();
         db.setColor(Color.WHITE);
-        db.setCornerRadius(dp(34));
+        db.setCornerRadius(dp(26));
         dismiss.setBackground(db);
         dismiss.setElevation(dp(6));
         dismiss.setOnClickListener(v -> dismiss());
-        col.addView(dismiss, new LinearLayout.LayoutParams(-1, dp(68)));
+        LinearLayout.LayoutParams dlp = new LinearLayout.LayoutParams(-1, dp(52));
+        dlp.topMargin = dp(20);
+        col.addView(dismiss, dlp);
 
         TextView openApp = text("Dismiss and open the app", 14, 0xCCFFFFFF, false);
         openApp.setGravity(Gravity.CENTER);
-        openApp.setPadding(0, dp(18), 0, 0);
+        openApp.setPadding(0, dp(12), 0, 0);
         openApp.setOnClickListener(v -> {
             dismiss();
             startActivity(new Intent(this, MainActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_SINGLE_TOP));
@@ -120,6 +120,8 @@ public class AlarmActivity extends Activity {
         col.addView(openApp);
 
         setContentView(root);
+        int w = Math.min(dp(340), getResources().getDisplayMetrics().widthPixels - dp(32));
+        getWindow().setLayout(w, WindowManager.LayoutParams.WRAP_CONTENT);
         fill(getIntent());
     }
 

@@ -51,6 +51,15 @@
     </style>
 
     <!-- Menus (gear and three dots): white rounded card, navy text, like the rest of the app -->
+    <!-- price alarm: a floating card over whatever is on screen, not a full-screen page -->
+    <style name="Theme.Mpi.AlarmPopup" parent="Theme.AppCompat.Dialog">
+        <item name="windowNoTitle">true</item>
+        <item name="android:windowBackground">@android:color/transparent</item>
+        <item name="android:windowIsFloating">true</item>
+        <item name="android:backgroundDimEnabled">true</item>
+        <item name="android:windowCloseOnTouchOutside">false</item>
+    </style>
+
     <style name="ThemeOverlay.Mpi.Popup" parent="ThemeOverlay.MaterialComponents.Light">
         <item name="popupMenuStyle">@style/MpiPopupMenu</item>
         <item name="android:popupMenuStyle">@style/MpiPopupMenu</item>

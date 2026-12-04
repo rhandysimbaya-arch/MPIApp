@@ -36,10 +36,9 @@
             android:excludeFromRecents="true"
             android:exported="false"
             android:launchMode="singleTop"
-            android:screenOrientation="portrait"
             android:showWhenLocked="true"
             android:taskAffinity="com.rb.mpiapp.alarm"
-            android:theme="@style/Theme.AppCompat.NoActionBar"
+            android:theme="@style/Theme.Mpi.AlarmPopup"
             android:turnScreenOn="true" />
 
         <receiver
