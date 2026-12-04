@@ -73,7 +73,12 @@ class Fetcher {
         this.h.log('not on DIPC LMPs - opening the menu again, attempt ' + (attempt + 1));
         this._progress('Reopening DIPC LMPs (try ' + (attempt + 1) + ')...');
       }
-      await this._walk(LMP_PATH, t, delay);
+      try { await this._walk(LMP_PATH, t, delay); } catch (e) {
+        // e.g. the site's menu closed because the app window was clicked meanwhile: try again
+        if (e instanceof Cancelled || attempt === 3) throw e;
+        this.h.log('menu walk failed (' + e.message + ') - retrying');
+        continue;
+      }
       await sleep(2000);
       for (let i = 0; i < 5; i++) {
         this._check(t);
@@ -97,8 +102,9 @@ class Fetcher {
     for (let idx = 0; idx < path.length; idx++) {
       const label = path[idx];
       let ok = false;
-      for (let tries = 0; tries <= 25 && !ok; tries++) {
+      for (let tries = 0; tries <= 15 && !ok; tries++) {
         this._check(t);
+        this.h.site.focusPage(); // keep the site's menu open even if the app window was clicked
         // a sub-menu item still missing: its menu probably closed, so open the parent menu again
         if (idx > 0 && tries > 0 && tries % 4 === 0) {
           await this.h.site.js('__mpi.clickText(' + JSON.stringify(path[idx - 1]) + ')');

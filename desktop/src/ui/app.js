@@ -59,11 +59,9 @@ $('btnLogout').onclick = () => dialog({
 });
 $('btnMore').onclick = (e) => showMenu(e.currentTarget, [
   { icon: ICONS.bell, text: 'Price alert', run: priceAlertDialog },
-  { icon: ICONS.swap, text: state.webMode ? 'Switch to app view' : 'Switch to website view', run: () => mpi.send('set-view', { web: !state.webMode }) },
   { icon: ICONS.chart, text: 'DIPC LMPs', run: () => mpi.send('open-lmp') },
   { icon: ICONS.place, text: 'Change price node', run: nodeDialog },
   { icon: ICONS.auto, text: 'Open LMPs after sign-in', check: state.autoLmp, run: () => mpi.send('set-flag', { key: 'autoLmp', on: !state.autoLmp }) },
-  { icon: ICONS.screen, text: 'Keep screen on', check: state.keepOn, run: () => mpi.send('set-flag', { key: 'keepOn', on: !state.keepOn }) },
   'sep',
   { icon: ICONS.web, text: mode === 'web' ? 'Back to app view' : 'Website view', run: () => mpi.send('show', { mode: mode === 'web' ? 'app' : 'web' }) },
   { icon: ICONS.home, text: 'Website home (Status)', run: () => mpi.send('website-home') },
@@ -112,8 +110,7 @@ $('eye').onclick = () => { $('inPass').type = $('inPass').type === 'password' ? 
 $('btnGear').onclick = (e) => showMenu(e.currentTarget, [
   { icon: ICONS.web, text: 'Use website login instead', run: () => mpi.send('web-login') },
   { icon: ICONS.wifi, text: 'Test connection', run: () => mpi.send('test') },
-  { icon: ICONS.key, text: 'How to install my digital certificate', run: certHelp },
-  { icon: ICONS.screen, text: 'Keep screen on', check: state.keepOn, run: () => mpi.send('set-flag', { key: 'keepOn', on: !state.keepOn }) }
+  { icon: ICONS.key, text: 'How to install my digital certificate', run: certHelp }
 ], true);
 
 function certHelp() {
