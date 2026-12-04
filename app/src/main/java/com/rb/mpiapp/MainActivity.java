@@ -344,7 +344,6 @@ public class MainActivity extends AppCompatActivity implements SignInFlow.Host {
         keep.setCheckable(true);
         keep.setChecked(prefs.getBoolean("keepOn", false));
         keep.setShowAsAction(MenuItem.SHOW_AS_ACTION_NEVER);
-        m.add(0, 2, 7, "Website view").setIcon(tinted(R.drawable.ic_web, navy)).setShowAsAction(MenuItem.SHOW_AS_ACTION_NEVER);
         m.add(0, 4, 8, "Website home (Status)").setIcon(tinted(R.drawable.ic_home, navy)).setShowAsAction(MenuItem.SHOW_AS_ACTION_NEVER);
         m.add(0, 11, 9, "Show site menu items").setIcon(tinted(R.drawable.ic_list, navy)).setShowAsAction(MenuItem.SHOW_AS_ACTION_NEVER);
         m.add(0, 6, 10, "Choose certificate again").setIcon(tinted(R.drawable.ic_key, navy)).setShowAsAction(MenuItem.SHOW_AS_ACTION_NEVER);
