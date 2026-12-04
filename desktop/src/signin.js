@@ -97,7 +97,7 @@ class SignIn {
   reloadTapped() {
     const waiting = this.lastInstAction > Date.now();
     this.lastInstAction = 0;
-    this.autoReloads = 0; this.instTries = 0; this.instResets = 0;
+    this.autoReloads = 0; this.instTries = 0; this.instResets = 0; this.instBusy = false;
     this.reloadSignIn('user tapped reload', waiting);
   }
 
@@ -132,7 +132,7 @@ class SignIn {
   async checkInstance(wc) {
     if (wc !== this.h.site.cur()) return;
     const o = await this.h.site.js('__mpi.state()');
-    if (!o || !o.inst) return;
+    if (!o || !o.inst || this.instBusy) return;
     if (Date.now() - this.lastInstAction < 3000) return;
     this.lastInstAction = Date.now();
     this.handleInstance();
@@ -188,6 +188,10 @@ class SignIn {
       if (!this.formReady) this.h.log('sign-in form ready');
       this.readiness(true, 100, 'Ready — you can sign in now', 'Enter your MPI username and password, then click Login.');
       this.autoReloads = 0; this.instTries = 0; this.instResets = 0;
+    } else if (this.instBusy) {
+      this.readiness(false, 70, 'Closing your previous MPI session...',
+        'The site still had an old session open. Logging it off — this can take up to half a minute.');
+      return;
     } else if (this.lastInstAction > Date.now()) {
       this.showOtherSession();
       return;
@@ -227,14 +231,32 @@ class SignIn {
   async handleInstance() {
     this.instTries++;
     if (this.instTries === 1) {
-      this.h.log('site says another session is open - clicking Logoff');
+      this.h.log('site says another session is open - running its Logoff');
+      this.instBusy = true;
+      this.readiness(false, 70, 'Closing your previous MPI session...',
+        "The site still had an old session open. Logging it off — this can take up to half a minute.");
       await this.h.site.js('__mpi.autoDialogs()');
-      const r = await this.h.site.js('__mpi.logoff()');
-      if (!r || !r.ok) { this.h.log('Logoff link not found'); this.instTries = 2; this.handleInstance(); return; }
-      setTimeout(async () => {
-        const d = await this.h.site.js('__mpi.autoDialogs()');
-        if (d && d.last) this.h.log('site message: ' + d.last);
-      }, 1500);
+      let r = await this.h.site.js('__mpi.dupLogoff()');
+      if (!r || !r.ok) r = await this.h.site.js('__mpi.logoff()');
+      if (!r || !r.ok) { this.h.log('Logoff not found'); this.instBusy = false; this.lastInstAction = Date.now(); this.instTries = 2; this.handleInstance(); return; }
+      // the site enables its OK button when the old session is logged off; OK goes back to sign-in
+      for (let i = 0; i < 30; i++) {
+        await sleep(1000);
+        const st = await this.h.site.js('__mpi.state()');
+        if (st && !st.inst) { this.h.log('previous session closed'); this.instBusy = false; this.lastInstAction = Date.now(); return; }
+        const force = i === 29;
+        const a = await this.h.site.js('__mpi.ackLogoff(' + force + ')');
+        if (a && a.ok) {
+          this.h.log('pressed OK after Logoff' + (a.forced ? ' (button was still disabled)' : '') + ' after ' + (i + 1) + 's');
+          this.instBusy = false;
+          this.lastInstAction = Date.now();
+          return;
+        }
+      }
+      const d = await this.h.site.js('__mpi.autoDialogs()');
+      if (d && d.last) this.h.log('site message: ' + d.last);
+      this.instBusy = false;
+      this.lastInstAction = Date.now();
     } else if (this.instResets < 1) {
       this.instResets++;
       this.resetSession();

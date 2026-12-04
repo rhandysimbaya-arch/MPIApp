@@ -339,6 +339,8 @@ ipcMain.on('test', async () => {
   const text = 'App page: ' + (cur.getURL() || '(nothing loaded)') + (cur.isLoading() ? ' (still loading)' : '')
     + '\nWindows open: ' + site.windowCount()
     + (inst && inst.last ? '\nSite message: ' + inst.last : '')
+    + (inst && inst.ack ? '\nOK button: ' + inst.ack : '')
+    + (inst && inst.fn ? '\nLogoff script: ' + inst.fn : '')
     + (inst && inst.links && inst.links.length ? '\nPage links:\n' + inst.links.join('\n') : '')
     + (site.loadError ? '\n' + site.loadError : '') + '\n\nEvents:\n' + events.join('\n')
     + '\n\nPage content:\n' + (page ? 'title: ' + page.title + '\ntext: ' + page.text : '(no page)');

@@ -97,6 +97,33 @@
       return JSON.stringify({ ok: true, last: window.__mpiLastDialog || '' });
     },
 
+    // "Another instance" page: run the site's own Logoff (handleLogoffForDuplicateLogin).
+    dupLogoff: function () {
+      var ds = docs();
+      for (var k = 0; k < ds.length; k++) {
+        var w = ds[k].defaultView;
+        if (w && typeof w.handleLogoffForDuplicateLogin === 'function') {
+          try { w.handleLogoffForDuplicateLogin(); return JSON.stringify({ ok: true, how: 'function' }); }
+          catch (e) { return JSON.stringify({ ok: false, err: String(e) }); }
+        }
+      }
+      return JSON.stringify({ ok: false });
+    },
+
+    // Then press its OK button once the site enables it ("You will be redirected to the logon page").
+    ackLogoff: function (force) {
+      var ds = docs();
+      for (var k = 0; k < ds.length; k++) {
+        var b = ds[k].getElementById('acknowledgeButton');
+        if (!b) continue;
+        if (b.disabled && !force) return JSON.stringify({ ok: false, disabled: true });
+        b.disabled = false;
+        b.click();
+        return JSON.stringify({ ok: true, forced: !!force });
+      }
+      return JSON.stringify({ ok: false, missing: true });
+    },
+
     // What the "another instance" page offers, for the connection test.
     instInfo: function () {
       var ds = docs(), links = [];
@@ -107,7 +134,14 @@
           links.push(h.length > 220 ? h.substring(0, 220) + '...' : h);
         }
       }
-      return JSON.stringify({ links: links, frames: ds.length, last: window.__mpiLastDialog || '' });
+      var fn = '', ack = '';
+      for (var j = 0; j < ds.length; j++) {
+        var dw = ds[j].defaultView;
+        if (!fn && dw && dw.handleLogoffForDuplicateLogin) fn = String(dw.handleLogoffForDuplicateLogin).replace(/\s+/g, ' ').substring(0, 700);
+        var ab = ds[j].getElementById('acknowledgeButton');
+        if (!ack && ab) ack = (ab.disabled ? 'disabled ' : 'enabled ') + (ab.getAttribute('onclick') || '').substring(0, 300);
+      }
+      return JSON.stringify({ links: links, frames: ds.length, last: window.__mpiLastDialog || '', fn: fn, ack: ack });
     },
 
     // Clicks the site's own "Logoff" link on its "another instance" page.
