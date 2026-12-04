@@ -49,7 +49,10 @@ class Site {
       return {
         action: 'allow',
         createWindow: (options) => {
+          options = Object.assign({}, options);
+          options.webPreferences = Object.assign({}, options.webPreferences, this._prefs());
           const pop = this._makeView(options);
+          try { pop.webContents.setBackgroundThrottling(false); } catch (e) { /* older Electron */ }
           this.ev.onWindowsChanged(true);
           return pop.webContents;
         }

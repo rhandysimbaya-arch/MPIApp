@@ -10,6 +10,8 @@ webFrame.executeJavaScript(`(function () {
   window.confirm = function (m) { window.__mpiLastDialog = 'confirm: ' + m; return true; };
   window.prompt = function (m, d) { window.__mpiLastDialog = 'prompt: ' + m; return d || ''; };
   // The site closes its sign-in window after opening its main window. In the app that window is
-  // the base of everything (and closing it took the main window down too), so keep it open.
-  if (!window.opener) window.close = function () { window.__mpiLastDialog = 'site tried to close the sign-in window'; };
+  // the base of everything (closing it took the main window down too).
+  // Blank the page instead: the site must see it gone (a live sign-in page counts as a second
+  // instance and disconnects the main window), but the window itself has to stay.
+  if (!window.opener) window.close = function () { location.replace('about:blank'); };
 })();`).catch(() => {});

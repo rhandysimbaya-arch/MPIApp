@@ -448,6 +448,12 @@
           var r = x.getBoundingClientRect();
           out.push('input type=' + x.type + ' val="' + short(x.value, 30) + '" at ' + Math.round(r.left) + ',' + Math.round(r.top) + ' cls=' + short(String(x.className), 40));
         });
+        [].forEach.call(d.querySelectorAll('input[type=submit],input[type=button],button'), function (b) {
+          if (!vis(b) || !/acknowledge|^ok$/i.test((b.value || b.innerText || '').trim())) return;
+          var box = b.parentElement;
+          for (var up = 0; up < 6 && box && (box.innerText || '').trim().length < 40; up++) box = box.parentElement;
+          out.push('notice (' + short(b.value || b.innerText, 20) + ' ' + short(b.getAttribute('onclick'), 60) + '): ' + short(box && box.innerText, 300));
+        });
         [].forEach.call(d.querySelectorAll('[role=dialog],.dijitDialog,.dijitPopup,.dijitTooltipDialog'), function (dl) {
           if (vis(dl)) out.push('dialog: ' + short(dl.innerText, 200));
         });
