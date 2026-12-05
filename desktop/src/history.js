@@ -38,4 +38,7 @@ function add(node, rows) {
   } catch (e) { /* best effort */ }
 }
 
-module.exports = { get, add };
+/** Everything: { node: { key: value } }. */
+function all() { return load(); }
+
+module.exports = { get, add, all };

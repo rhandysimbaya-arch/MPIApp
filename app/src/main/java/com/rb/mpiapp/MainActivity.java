@@ -350,6 +350,7 @@ public class MainActivity extends AppCompatActivity implements SignInFlow.Host {
 
         int navy = 0xFF0F4271;
         m.add(0, 16, 2, "Price alert").setIcon(tinted(R.drawable.ic_bell, navy)).setShowAsAction(MenuItem.SHOW_AS_ACTION_NEVER);
+        m.add(0, 17, 2, "Price history").setIcon(tinted(R.drawable.ic_list, navy)).setShowAsAction(MenuItem.SHOW_AS_ACTION_NEVER);
         m.add(0, 14, 3, "Switch to website view").setIcon(tinted(R.drawable.ic_swap, navy)).setShowAsAction(MenuItem.SHOW_AS_ACTION_NEVER);
         m.add(0, 10, 4, "DIPC LMPs").setIcon(tinted(R.drawable.ic_chart, navy)).setShowAsAction(MenuItem.SHOW_AS_ACTION_NEVER);
         m.add(0, 12, 5, "Change price node").setIcon(tinted(R.drawable.ic_place, navy)).setShowAsAction(MenuItem.SHOW_AS_ACTION_NEVER);
@@ -423,6 +424,9 @@ public class MainActivity extends AppCompatActivity implements SignInFlow.Host {
                 return true;
             case 16:
                 PriceAlerts.showSettings(this, null);
+                return true;
+            case 17:
+                HistoryDialog.show(this);
                 return true;
             case 15:
                 setKeepOn(!prefs.getBoolean("keepOn", false));

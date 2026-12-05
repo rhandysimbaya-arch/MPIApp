@@ -22,6 +22,11 @@ final class LmpHistory {
         return c.getSharedPreferences("lmp_history", Context.MODE_PRIVATE);
     }
 
+    /** Price nodes that have saved history. */
+    static List<String> nodes(Context c) {
+        return new java.util.ArrayList<>(prefs(c).getAll().keySet());
+    }
+
     /** "MM/dd/yyyy HH:mm" -> Final LMP for the node. */
     static Map<String, Double> get(Context c, String node) {
         Map<String, Double> out = new HashMap<>();

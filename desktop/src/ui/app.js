@@ -61,6 +61,7 @@ $('btnLogout').onclick = () => dialog({
 });
 $('btnMore').onclick = (e) => showMenu(e.currentTarget, [
   { icon: ICONS.bell, text: 'Price alert', run: priceAlertDialog },
+  { icon: ICONS.list, text: 'Price history', run: historyDialog },
   { icon: ICONS.chart, text: 'DIPC LMPs', run: () => mpi.send('open-lmp') },
   { icon: ICONS.place, text: 'Change price node', run: nodeDialog },
   { icon: ICONS.auto, text: 'Open LMPs after sign-in', check: state.autoLmp, run: () => mpi.send('set-flag', { key: 'autoLmp', on: !state.autoLmp }) },
@@ -561,3 +562,67 @@ setBars(barMode);
 
 $('cbRemember').checked = !!mpi.remember();
 mpi.on('remember', (d) => { $('cbRemember').checked = !!d.on; });
+
+
+// ------------------------------------------------------------------ ⋮ → Price history
+// Saved Final LMP per day and price node (history.json), with a chart, a table and CSV export.
+function historyDialog() {
+  const all = mpi.history(); // { node: { "MM/dd/yyyy HH:mm": value } }
+  const nodes = [...new Set([state.node, ...state.nodes, ...Object.keys(all)])].filter(Boolean);
+  const pad = (n) => String(n).padStart(2, '0');
+  const days = [];
+  for (let d = 0; d < 14; d++) { const t = new Date(Date.now() - d * 864e5); days.push(pad(t.getMonth() + 1) + '/' + pad(t.getDate()) + '/' + t.getFullYear()); }
+  const dayRows = (node, day) => Object.keys(all[node] || {}).filter((k) => k.startsWith(day)).sort().map((k) => [k, all[node][k]]);
+  const sel = (id, items) => '<select id="' + id + '">' + items.map((x) => '<option>' + esc(x) + '</option>').join('') + '</select>';
+  dialog({
+    title: 'Price history (Final LMP)', icon: ICONS.list,
+    body: '<div class="hist-pick"><label class="out"><span>Day</span>' + sel('hDay', days) + '</label>'
+      + '<label class="out"><span>Price node</span>' + sel('hNode', nodes) + '</label></div>'
+      + '<p id="hCount"></p><canvas id="hChart" class="hist-chart"></canvas><div id="hTable" class="hist-table"></div>',
+    buttons: [
+      { text: 'Export 14 days', left: true, run: () => { exportCsv(days); return false; } },
+      { text: 'Close' },
+      { text: 'Export day', fill: true, run: () => { exportCsv([$('hDay').value]); return false; } }
+    ],
+    onOpen: () => { $('hDay').onchange = show; $('hNode').onchange = show; show(); }
+  });
+
+  function show() {
+    const rows = dayRows($('hNode').value, $('hDay').value);
+    $('hCount').textContent = rows.length + ' of 288 intervals saved for ' + $('hDay').value + (rows.length ? '' : ' — nothing saved for this day yet.');
+    $('hTable').innerHTML = rows.slice().reverse().map(([k, v]) => '<div><span>' + esc(k.slice(11)) + '</span><b>' + money(v) + '</b></div>').join('');
+    const cv = $('hChart'), dpr = window.devicePixelRatio || 1, W = cv.clientWidth, H = cv.clientHeight;
+    cv.width = W * dpr; cv.height = H * dpr;
+    const c = cv.getContext('2d');
+    c.scale(dpr, dpr);
+    c.font = '11px Segoe UI, Arial'; c.fillStyle = '#9AA5B1';
+    if (rows.length < 2) { c.textAlign = 'center'; c.fillText(rows.length ? 'Only one interval' : 'No data', W / 2, H / 2); return; }
+    let mn = Math.min(...rows.map((r) => r[1])), mx = Math.max(...rows.map((r) => r[1]));
+    if (mx - mn < 1e-9) { mx += 1; mn -= 1; }
+    const L = 46, R = W - 10, T = 10, B = H - 20;
+    const x = (k) => { const m = +k.slice(11, 13) * 60 + +k.slice(14, 16); return L + (R - L) * m / 1440; };
+    const y = (v) => B - (v - mn) / (mx - mn) * (B - T);
+    c.textAlign = 'right'; c.fillText(compact(mx), L - 6, T + 8); c.fillText(compact(mn), L - 6, B);
+    c.textAlign = 'center';
+    ['00:00', '06:00', '12:00', '18:00', '24:00'].forEach((l, i) => { c.textAlign = i === 4 ? 'right' : 'center'; c.fillText(l, L + (R - L) * i / 4, H - 4); });
+    c.strokeStyle = '#0F4271'; c.lineWidth = 2; c.beginPath();
+    let prev = null;
+    rows.forEach(([k, v]) => {
+      const t = new Date(k.slice(6, 10), +k.slice(0, 2) - 1, +k.slice(3, 5), +k.slice(11, 13), +k.slice(14, 16)).getTime();
+      if (prev === null || t - prev > 5 * 60000) c.moveTo(x(k), y(v)); else c.lineTo(x(k), y(v)); // a missing interval breaks the line
+      prev = t;
+    });
+    c.stroke();
+  }
+
+  function exportCsv(list) {
+    const node = $('hNode').value;
+    const lines = list.slice().sort((a, b) => a.slice(6) + a.slice(0, 5) < b.slice(6) + b.slice(0, 5) ? -1 : 1)
+      .flatMap((d) => dayRows(node, d)).map(([k, v]) => node + ',' + k + ',' + v);
+    if (!lines.length) { toast('Nothing saved for that yet.'); return; }
+    mpi.send('history-export', {
+      name: 'MPI ' + node + ' Final LMP ' + (list.length === 1 ? list[0].replace(/\//g, '-') : '14 days') + '.csv',
+      csv: 'Price Node,Interval End,Final LMP\n' + lines.join('\n') + '\n'
+    });
+  }
+}

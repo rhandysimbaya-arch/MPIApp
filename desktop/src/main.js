@@ -360,6 +360,12 @@ ipcMain.on('login', (e, d) => {
   else if (d.pass) savedLogin.save(d.pass);
   signIn.login(d.user, d.pass);
 });
+ipcMain.on('get-history', (e) => { e.returnValue = history.all(); });
+ipcMain.on('history-export', async (e, d) => {
+  const r = await dialog.showSaveDialog(win, { defaultPath: path.join(app.getPath('documents'), d.name), filters: [{ name: 'CSV', extensions: ['csv'] }] });
+  if (r.canceled || !r.filePath) return;
+  try { require('fs').writeFileSync(r.filePath, d.csv); toast('Saved ' + path.basename(r.filePath)); } catch (err) { toast('Couldn\'t save: ' + err.message); }
+});
 ipcMain.on('get-remember', (e) => { e.returnValue = savedLogin.on(); });
 ipcMain.on('get-user', (e) => { e.returnValue = store.get('user', ''); });
 ipcMain.on('web-login', () => signIn.useWebLogin());
@@ -475,6 +481,17 @@ function debugShots() {
   setTimeout(() => shot('2-login-ready'), 4500);
   setTimeout(() => { signIn.stop(); setMode('lmp'); send('lmp-loading', { msg: 'Filtering to 14SRL_T1L1...' }); }, 5000);
   setTimeout(() => shot('3-loading'), 6000);
+  setTimeout(() => {
+    const day = [];
+    for (let t = new Date().setHours(0, 5, 0, 0), i = 0; t < Date.now() && i < 288; t += 5 * 60000, i++) {
+      if (i % 37 > 30) continue; // leave a few gaps
+      day.push({ time: require('./forecast').key(t), fin: 5000 + 1500 * Math.sin(i / 20) + (i % 7) * 40 });
+    }
+    history.add('14SRL_T1L1', day);
+    stopAlarm();
+    ui.webContents.executeJavaScript("document.getElementById('alarm').classList.add('hidden'); historyDialog()");
+  }, 9500);
+  setTimeout(() => shot('6-history'), 10500);
   const h = {};
   sample.forEach((r) => { h[r.time] = r.fin; });
   const fcSample = forecast(h);
@@ -482,7 +499,7 @@ function debugShots() {
   setTimeout(() => shot('4-dashboard'), 7500);
   setTimeout(() => ring('Final LMP above your cap', '14SRL_T1L1\n15:40  Final LMP \u20B15,446.67  (cap \u20B15,000.00)'), 8000);
   setTimeout(() => shot('5-alarm'), 9000);
-  setTimeout(() => app.quit(), 9800);
+  setTimeout(() => app.quit(), 11500);
 }
 
 // ------------------------------------------------------------------ app
