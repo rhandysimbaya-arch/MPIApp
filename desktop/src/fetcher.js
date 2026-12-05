@@ -46,7 +46,7 @@ class Fetcher {
       await this._filterNode(node, t);
       return await this._readRows(node, t);
     } catch (e) {
-      return null;
+      return e instanceof Cancelled ? undefined : null; // undefined = stopped for the live refresh, not a failure
     } finally {
       if (t === this.token) { this.busy = false; this.silent = false; this.kind = ''; }
     }

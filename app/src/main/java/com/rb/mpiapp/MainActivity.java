@@ -163,7 +163,7 @@ public class MainActivity extends AppCompatActivity implements SignInFlow.Host {
             @Override
             public void handleOnBackPressed() {
                 if (panel.visible()) {
-                    finish();
+                    confirmClose();
                 } else if (screen == Screen.LMP) {
                     moveTaskToBack(true);
                 } else if (screen == Screen.CARDS || (signIn.ready() && prefs.getBoolean("autoLmp", true) && !webMode())) {
@@ -178,6 +178,32 @@ public class MainActivity extends AppCompatActivity implements SignInFlow.Host {
 
         show(Screen.WEB);
         signIn.start();
+    }
+
+    /** Back on the sign-in page: close the app for real (signed out of MPI) or stay. */
+    private void confirmClose() {
+        new com.google.android.material.dialog.MaterialAlertDialogBuilder(this)
+                .setTitle("Close MPI UIP?")
+                .setMessage("Closing signs out of MPI and stops the app completely, so no session is left open "
+                        + "to clash with your next sign-in.")
+                .setPositiveButton("Close app", (d, w) -> closeApp())
+                .setNegativeButton("Stay", null)
+                .show();
+    }
+
+    private void closeApp() {
+        ev("closing the app (signing out of MPI)");
+        h.removeCallbacksAndMessages(null); // stops the minute ticker and history reads
+        if (fetcher != null) fetcher.cancel();
+        signIn.stop();
+        AlarmPlayer.stop(this);
+        Toast.makeText(this, "Signing out of MPI...", Toast.LENGTH_SHORT).show();
+        js("__mpi.logoff()", o -> h.postDelayed(() -> {
+            android.webkit.CookieManager.getInstance().removeAllCookies(null);
+            android.webkit.CookieManager.getInstance().flush();
+            finishAndRemoveTask();
+        }, 1500));
+        h.postDelayed(this::finishAndRemoveTask, 5000); // in case the page never answers
     }
 
     @Override
@@ -242,6 +268,7 @@ public class MainActivity extends AppCompatActivity implements SignInFlow.Host {
         if (first) {
             backfillTried.clear();
             backfillFails = 0;
+            dayFails.clear();
         }
         if (first && prefs.getBoolean("autoLmp", true)) {
             ev("auto-opening DIPC LMPs");
@@ -533,7 +560,10 @@ public class MainActivity extends AppCompatActivity implements SignInFlow.Host {
         public void run() {
             h.removeCallbacks(this);
             boolean showing = screen == Screen.LMP || (webMode() && screen == Screen.WEB);
-            if (fetcher().backfilling()) fetcher().cancel(); // live data always comes first
+            if (fetcher().backfilling()) { // live data always comes first; that read is tried again later
+                fetcher().cancel();
+                if (backfillCurrent != null) backfillTried.remove(backfillCurrent);
+            }
             if (fetcher().busy() && fetcher().busyMs() > 180000) {
                 ev("LMP update stuck for 3 minutes - starting over");
                 fetcher().cancel();
@@ -569,15 +599,24 @@ public class MainActivity extends AppCompatActivity implements SignInFlow.Host {
     // read at a time, while there is time left before the next minute's refresh.
     private final java.util.Set<String> backfillTried = new java.util.HashSet<>();
     private int backfillFails = 0;
+    private String backfillCurrent = null;
+    // a day whose reads keep returning nothing (e.g. older than MPI keeps) is skipped
+    private final java.util.Map<String, Integer> dayFails = new java.util.HashMap<>();
+
+    /** The day an Interval End belongs to (00:00 ends the day before). */
+    private static String dayOf(String ie) {
+        return Forecast.key(Forecast.parseKey(ie) - 60000).substring(0, 10);
+    }
 
     private void backfillNext() {
-        if (!signIn.ready() || !lmpFlow || fetcher().busy() || backfillFails >= 3) return;
+        if (!signIn.ready() || !lmpFlow || fetcher().busy() || backfillFails >= 10) return;
         if (screen != Screen.LMP) return; // not while the user is looking at the website
-        if (LmpSettings.msToNextMinute() < 30000) return; // not enough time before the live refresh
+        if (LmpSettings.msToNextMinute() < 20000) return; // not enough time before the live refresh
         final String node = priceNode();
         String ie = null;
         for (String x : Forecast.backfillTargets(LmpHistory.get(this, node), System.currentTimeMillis())) {
-            if (!backfillTried.contains(node + "|" + x)) {
+            Integer df = dayFails.get(node + "|" + dayOf(x));
+            if (!backfillTried.contains(node + "|" + x) && (df == null || df < 3)) {
                 ie = x;
                 break;
             }
@@ -585,8 +624,11 @@ public class MainActivity extends AppCompatActivity implements SignInFlow.Host {
         if (ie == null) return;
         final String target = ie;
         backfillTried.add(node + "|" + target);
+        backfillCurrent = node + "|" + target;
         ev("history: reading Interval End " + target);
         fetcher().backfill(target, rows -> {
+            backfillCurrent = null;
+            String dk = node + "|" + dayOf(target);
             long end = Forecast.parseKey(target);
             boolean ok = false;
             if (rows != null) {
@@ -597,10 +639,15 @@ public class MainActivity extends AppCompatActivity implements SignInFlow.Host {
             }
             if (!ok) {
                 backfillFails++;
-                ev("history: no data for " + target + (backfillFails >= 3 ? " - stopping history reads for now" : ""));
+                int f = (dayFails.containsKey(dk) ? dayFails.get(dk) : 0) + 1;
+                dayFails.put(dk, f);
+                ev("history: no data for " + target + (backfillFails >= 10 ? " - stopping history reads for now"
+                        : f >= 3 ? " - skipping " + dayOf(target) + " for now" : ""));
+                h.postDelayed(this::backfillNext, 500);
                 return;
             }
             backfillFails = 0;
+            dayFails.put(dk, 0);
             LmpHistory.add(this, node, rows);
             ev("history: saved " + rows.size() + " intervals for " + target);
             if (!lmpRows.isEmpty() && node.equals(priceNode())) {

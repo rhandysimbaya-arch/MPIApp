@@ -52,9 +52,14 @@ let tg = backfillTargets({}, now);
 assert.strictEqual(tg[0], '12/04/2026 14:00'); // today, 13:45 is the first missing interval
 assert.ok(tg.includes('12/03/2026 16:00') && tg.includes('11/27/2026 16:00'), tg.join(' | '));
 assert.ok(!tg.some((x) => x > '12/04/2026 16:00' && x.startsWith('12/04')), 'no future reads');
+// forecast windows come first, then whole days: today since 00:05, then earlier days newest first
+const iOld = tg.indexOf('12/03/2026 01:00');
+assert.ok(iOld > tg.indexOf('11/27/2026 16:00') && tg.indexOf('12/04/2026 00:30') < iOld, 'order');
+assert.ok(tg.includes('11/21/2026 12:00') && !tg.includes('11/20/2026 12:00'), '13 days back, not 14');
+assert.strictEqual(new Set(tg).size, tg.length, 'no duplicate reads');
+// everything saved for the last 14 days -> nothing to read
 const full = {};
-for (let t = T - 2 * 3600000; t <= T; t += STEP) full[key(t)] = 1;
-for (let d = 1; d <= 7; d++) for (let k = 0; k <= 5; k++) full[key(T - d * DAY + k * STEP)] = 1;
+for (let t = new Date(2026, 10, 21).getTime(); t <= now; t += STEP) full[key(t)] = 1;
 assert.deepStrictEqual(backfillTargets(full, now), []);
 
 console.log('forecast ok');

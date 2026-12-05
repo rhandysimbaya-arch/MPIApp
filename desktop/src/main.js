@@ -138,26 +138,34 @@ function onRows(node, rows) {
 // After each live read, fill missing history for the forecast from past Interval Ends, one read
 // at a time, while there is time left before the next minute's refresh.
 const tried = new Set();
+const dayFails = {}; // a day whose reads keep returning nothing (e.g. older than MPI keeps) is skipped
 let backfillFails = 0;
+const dayOf = (ie) => require('./forecast').key(parseKey(ie) - 60000).slice(0, 10); // 00:00 belongs to the day before
 
 async function backfillNext() {
-  if (!signIn.ready() || !lmpFlow || fetcher.busy || backfillFails >= 3 || mode === 'web') return; // not while the user watches the site
-  if (settings.msToNextMinute() < 30000) return; // not enough time before the live refresh
+  if (!signIn.ready() || !lmpFlow || fetcher.busy || backfillFails >= 10 || mode === 'web') return; // not while the user watches the site
+  if (settings.msToNextMinute() < 20000) return; // not enough time before the live refresh
   const node = settings.priceNode();
-  const ie = backfillTargets(history.get(node)).find((x) => !tried.has(node + '|' + x));
+  const ie = backfillTargets(history.get(node)).find((x) => !tried.has(node + '|' + x) && (dayFails[node + '|' + dayOf(x)] || 0) < 3);
   if (!ie) return;
   tried.add(node + '|' + ie);
   log('history: reading Interval End ' + ie);
   const rows = await fetcher.backfill(ie);
+  if (rows === undefined) { tried.delete(node + '|' + ie); return; } // interrupted by the live refresh: try again later
   const end = parseKey(ie);
   // the site must have answered for that time (some rows within the 30 minutes up to it)
   const ok = rows && rows.some((r) => { const t = parseKey(r.time); return t <= end && t > end - 35 * 60000; });
   if (!ok) {
     backfillFails++;
-    log('history: no data for ' + ie + (backfillFails >= 3 ? ' - stopping history reads for now' : ''));
+    const dk = node + '|' + dayOf(ie);
+    dayFails[dk] = (dayFails[dk] || 0) + 1;
+    log('history: no data for ' + ie + (backfillFails >= 10 ? ' - stopping history reads for now'
+      : dayFails[dk] >= 3 ? ' - skipping ' + dayOf(ie) + ' for now' : ''));
+    setTimeout(backfillNext, 500);
     return;
   }
   backfillFails = 0;
+  dayFails[node + '|' + dayOf(ie)] = 0;
   history.add(node, rows);
   log('history: saved ' + rows.length + ' intervals for ' + ie);
   if (lmpRows.length && node === settings.priceNode()) send('lmp-forecast', { forecast: forecast(history.get(node)) });
@@ -288,6 +296,24 @@ function createWindow() {
     width: 1280, height: 860, minWidth: 900, minHeight: 640,
     title: 'MPI UIP', icon: ICON, backgroundColor: '#0F4271', show: false
   });
+  // closing the window signs out of MPI first, so no session is left open to clash with the next sign-in
+  let closing = false;
+  win.on('close', (e) => {
+    if (closing || !site) return;
+    closing = true;
+    e.preventDefault();
+    log('closing the app (signing out of MPI)');
+    if (ticker) clearTimeout(ticker);
+    fetcher.cancel();
+    stopAlarm();
+    const done = async () => {
+      if (win.isDestroyed()) return;
+      try { await signIn.clearSiteData(); } catch (err) { /* closing anyway */ }
+      if (!win.isDestroyed()) win.destroy();
+    };
+    site.js('__mpi.logoff()').then(() => setTimeout(done, 1500), done);
+    setTimeout(done, 5000); // in case the page never answers
+  });
 
   site = new Site(win, {
     log,
@@ -313,7 +339,7 @@ function createWindow() {
     busyDialog: () => sslDialogOpen || certPicking,
     showWebsite: () => setMode('web'),
     onSignedIn: (first) => {
-      if (first) { tried.clear(); backfillFails = 0; }
+      if (first) { tried.clear(); backfillFails = 0; for (const k of Object.keys(dayFails)) delete dayFails[k]; }
       menuState();
       if (first && store.get('autoLmp', true)) {
         log('auto-opening DIPC LMPs');
@@ -450,6 +476,7 @@ function debugFlow() {
   let n = 0;
   const shot = () => ui.webContents.capturePage().then((img) => fs.writeFileSync(path.join(dir, 'flow-' + String(n++).padStart(2, '0') + '.png'), img.toPNG()));
   const iv = setInterval(shot, 3000);
+  if (process.env.MPI_DEBUG_CLOSE) setTimeout(() => { fs.writeFileSync(path.join(dir, 'events.txt'), events.join('\n')); win.close(); }, +process.env.MPI_DEBUG_CLOSE * 1000);
   if (process.env.MPI_DEBUG_CRASH) {
     const c = setInterval(() => {
       if (signIn.ready() && !crashed) { crashed = true; clearInterval(c); setTimeout(() => { log('debug: crashing the page'); site.cur().forcefullyCrashRenderer(); }, +process.env.MPI_DEBUG_CRASH * 1000); }

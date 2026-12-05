@@ -143,21 +143,37 @@ final class Forecast {
     }
 
     /**
-     * Interval End values worth reading to fill history for the forecast, most useful first:
-     * today's last 2 hours, then the next 30 minutes' window on each of the last 7 days.
+     * Interval End values worth reading to fill history, most useful first (same as forecast.js):
+     * 1. for the forecast: today's last 2 hours, then the next 30 minutes' window on each of the last 7 days;
+     * 2. then every other missing interval: today since 00:05, then each earlier day (newest first, 13 days).
      */
     static List<String> backfillTargets(Map<String, Double> hist, long now) {
         long latest = (now / STEP) * STEP;
         List<Long> missing = new ArrayList<>();
-        for (long t = latest - 2 * 3600000L + STEP; t <= latest; t += STEP) if (!hist.containsKey(key(t))) missing.add(t);
+        for (long t = latest - 2 * 3600000L + STEP; t <= latest; t += STEP) want(hist, latest, t, missing);
         for (int d = 1; d <= 7; d++)
-            for (long t = latest - d * DAY; t <= latest - d * DAY + AHEAD * STEP; t += STEP)
-                if (!hist.containsKey(key(t))) missing.add(t);
+            for (long t = latest - d * DAY; t <= latest - d * DAY + AHEAD * STEP; t += STEP) want(hist, latest, t, missing);
+        Calendar c = Calendar.getInstance();
+        c.setTimeInMillis(now);
+        c.set(Calendar.HOUR_OF_DAY, 0);
+        c.set(Calendar.MINUTE, 0);
+        c.set(Calendar.SECOND, 0);
+        c.set(Calendar.MILLISECOND, 0);
+        long midnight = c.getTimeInMillis();
+        for (int d = 0; d <= 13; d++) {
+            long start = midnight - d * DAY; // a day's intervals end 00:05 ... 24:00
+            for (long t = start + STEP; t <= start + DAY; t += STEP) want(hist, latest, t, missing);
+        }
         List<String> out = new ArrayList<>();
+        java.util.Set<String> seen = new java.util.HashSet<>();
         for (long t : missing) {
             String ie = intervalEndFor(t);
-            if (!out.contains(ie)) out.add(ie);
+            if (seen.add(ie)) out.add(ie);
         }
         return out;
+    }
+
+    private static void want(Map<String, Double> hist, long latest, long t, List<Long> missing) {
+        if (t <= latest && !hist.containsKey(key(t))) missing.add(t);
     }
 }

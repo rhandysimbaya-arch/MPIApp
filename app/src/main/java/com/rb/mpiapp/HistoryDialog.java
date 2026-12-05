@@ -67,11 +67,23 @@ final class HistoryDialog {
         box.addView(count);
         final LineView chart = new LineView(a);
         box.addView(chart, new LinearLayout.LayoutParams(-1, Ui.dp(a, 170)));
+
+        // export buttons in the content (three dialog buttons would stack and push past the screen)
+        LinearLayout exports = new LinearLayout(a);
+        exports.setGravity(Gravity.END);
+        exports.setPadding(0, Ui.dp(a, 6), 0, Ui.dp(a, 6));
+        com.google.android.material.button.MaterialButton exDay = textButton(a, "Export day");
+        com.google.android.material.button.MaterialButton ex14 = textButton(a, "Export 14 days");
+        exports.addView(ex14);
+        exports.addView(exDay);
+        box.addView(exports);
+
+        // the whole dialog scrolls as one, so the chart and the table never overlap
         final LinearLayout table = new LinearLayout(a);
         table.setOrientation(LinearLayout.VERTICAL);
+        box.addView(table);
         ScrollView sv = new ScrollView(a);
-        sv.addView(table);
-        box.addView(sv, new LinearLayout.LayoutParams(-1, Ui.dp(a, 230)));
+        sv.addView(box);
 
         Runnable refresh = () -> {
             List<String[]> rows = dayRows(LmpHistory.get(a, sel[0]), sel[1]);
@@ -96,13 +108,13 @@ final class HistoryDialog {
         pickers.addView(picker(a, "Price node", nodes, sel, 0, refresh), new LinearLayout.LayoutParams(0, -2, 1));
         refresh.run();
 
+        exDay.setOnClickListener(v -> export(a, sel[0], Collections.singletonList(sel[1])));
+        ex14.setOnClickListener(v -> export(a, sel[0], days));
         new MaterialAlertDialogBuilder(a)
                 .setTitle("Price history (Final LMP)")
                 .setIcon(Ui.tinted(a, R.drawable.ic_chart, NAVY))
-                .setView(box)
-                .setPositiveButton("Export day", (d, w) -> export(a, sel[0], Collections.singletonList(sel[1])))
-                .setNeutralButton("Export 14 days", (d, w) -> export(a, sel[0], days))
-                .setNegativeButton("Close", null)
+                .setView(sv)
+                .setPositiveButton("Close", null)
                 .show();
     }
 
@@ -161,6 +173,7 @@ final class HistoryDialog {
         MaterialAutoCompleteTextView in = new MaterialAutoCompleteTextView(til.getContext());
         in.setInputType(0); // choose from the list only
         in.setTextSize(14);
+        in.setPadding(Ui.dp(a, 14), Ui.dp(a, 14), Ui.dp(a, 8), Ui.dp(a, 14));
         in.setSimpleItems(items.toArray(new String[0]));
         in.setText(sel[idx], false);
         in.setOnItemClickListener((p, v, pos, id) -> {
@@ -169,6 +182,15 @@ final class HistoryDialog {
         });
         til.addView(in);
         return til;
+    }
+
+    private static com.google.android.material.button.MaterialButton textButton(Context c, String s) {
+        com.google.android.material.button.MaterialButton b = new com.google.android.material.button.MaterialButton(
+                c, null, com.google.android.material.R.attr.borderlessButtonStyle);
+        b.setText(s);
+        b.setTextColor(NAVY);
+        b.setAllCaps(false);
+        return b;
     }
 
     private static TextView cell(Context c, String s, int gravity) {
@@ -218,10 +240,10 @@ final class HistoryDialog {
             c.drawText(compact(mx), left - 6, pad + 8, p);
             c.drawText(compact(mn), left - 6, bottom, p);
             Path line = new Path();
-            long prevT = Long.MIN_VALUE;
+            long prevT = -1;
             for (int i = 0; i < rows.size(); i++) {
                 long t = Forecast.parseKey(rows.get(i)[0]);
-                boolean gap = t - prevT > Forecast.STEP; // a missing interval breaks the line
+                boolean gap = prevT < 0 || t - prevT > Forecast.STEP; // a missing interval breaks the line
                 prevT = t;
                 // x by time of day, so gaps show as gaps in spacing
                 java.util.Calendar cal = java.util.Calendar.getInstance();

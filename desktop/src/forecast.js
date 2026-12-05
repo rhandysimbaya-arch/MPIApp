@@ -89,16 +89,21 @@ function intervalEndFor(ms) {
 }
 
 /**
- * Interval End values worth reading to fill history for the forecast, most useful first:
- * today's last 2 hours, then the next 30 minutes' window on each of the last 7 days.
+ * Interval End values worth reading to fill history, most useful first:
+ *  1. for the forecast: today's last 2 hours, then the next 30 minutes' window on each of the last 7 days;
+ *  2. then every other missing interval: today since 00:05, then each earlier day (newest first, 13 days).
  * Only intervals already in the past and not yet saved count.
  */
 function backfillTargets(hist, now = Date.now()) {
   const latest = Math.floor(now / STEP) * STEP; // newest interval end so far
   const missing = [];
-  for (let t = latest - 2 * 3600000 + STEP; t <= latest; t += STEP) if (!(key(t) in hist)) missing.push(t);
-  for (let d = 1; d <= 7; d++) {
-    for (let t = latest - d * DAY; t <= latest - d * DAY + AHEAD * STEP; t += STEP) if (!(key(t) in hist)) missing.push(t);
+  const want = (t) => { if (t <= latest && !(key(t) in hist)) missing.push(t); };
+  for (let t = latest - 2 * 3600000 + STEP; t <= latest; t += STEP) want(t);
+  for (let d = 1; d <= 7; d++) for (let t = latest - d * DAY; t <= latest - d * DAY + AHEAD * STEP; t += STEP) want(t);
+  const midnight = new Date(now).setHours(0, 0, 0, 0);
+  for (let d = 0; d <= 13; d++) {
+    const start = midnight - d * DAY; // a day's intervals end 00:05 ... 24:00
+    for (let t = start + STEP; t <= start + DAY; t += STEP) want(t);
   }
   const out = [];
   for (const t of missing) { const ie = intervalEndFor(t); if (!out.includes(ie)) out.push(ie); }
