@@ -635,9 +635,7 @@ function historyDialog() {
 function fcModelDialog() {
   const models = [
     ['builtin', 'Built-in (weekday-aware)', 'Recent trend plus how prices moved at this time on past days — the same weekday counts most. Uses only data already read.'],
-    ['HAP', 'HAP — Hour-Ahead Projection', "IEMOP's projection, read from Market Projections Displays about every 15 minutes."],
-    ['DAP', 'DAP — Day-Ahead Projection', "IEMOP's projection, read about every hour."],
-    ['WAP', 'WAP — Week-Ahead Projection', "IEMOP's projection, read about every 6 hours."]
+    ['HAP', 'HAP — Hour-Ahead Projection', "IEMOP's projection, read from Market Projections Displays about every 15 minutes."]
   ];
   const cur = state.fcModel || 'builtin';
   dialog({
