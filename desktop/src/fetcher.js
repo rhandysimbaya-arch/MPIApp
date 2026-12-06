@@ -67,13 +67,22 @@ class Fetcher {
     const t = ++this.token;
     const site = this.h.site;
     try {
-      let here = null;
-      for (let attempt = 0; attempt < 2 && !(here && here.ok); attempt++) {
-        await this._walk(PROJ_PATH, t, 1500);
+      // "Market Projections Displays" opens its Regional Summary page; its LMPs item shows in a
+      // drop-down when the tab is pointed at, so hover the tab and click LMPs (a few tries)
+      await this._walk(PROJ_PATH.slice(0, 2), t, 1500);
+      await sleep(2500);
+      let here = await site.js('__mpi.isProjPage()');
+      for (let i = 0; i < 6 && !(here && here.ok); i++) {
+        this._check(t);
+        site.focusPage();
+        await site.js('__mpi.clickText(' + JSON.stringify(PROJ_PATH[1]) + ', true)');
+        await sleep(900);
+        const c = await site.js('__mpi.clickText(' + JSON.stringify(PROJ_PATH[2]) + ')');
+        this.h.log('projection: LMPs item ' + JSON.stringify(c));
         await sleep(2500);
         here = await site.js('__mpi.isProjPage()');
-        this._check(t);
       }
+      this.h.site.focusApp();
       if (!(here && here.ok)) { this.h.log('projection: page not found ' + JSON.stringify(here)); return null; }
       // the Run Time box starts at today 00:00: try the newest runs that reach 25 minutes ahead
       const node = settings.priceNode();

@@ -106,25 +106,39 @@ final class LmpFetcher {
     }
 
     private void openProjection(String run, int attempt, int t) {
-        walk(PROJ_PATH, 0, 0, t, (ok, missing) -> {
+        // "Market Projections Displays" opens its Regional Summary page; its LMPs item shows in a
+        // drop-down when the tab is pointed at, so hover the tab and click LMPs (a few tries)
+        walk(new String[]{PROJ_PATH[0], PROJ_PATH[1]}, 0, 0, t, (ok, missing) -> {
             if (t != token) return;
             if (!ok) {
                 fail("projection menu not found: " + missing);
                 return;
             }
-            site.handler().postDelayed(() -> site.js("__mpi.isProjPage()", here -> {
-                if (t != token) return;
-                if (here == null || !here.optBoolean("ok")) {
-                    if (attempt < 1) openProjection(run, attempt + 1, t);
-                    else fail("projection page not found " + here);
-                    return;
-                }
+            site.handler().postDelayed(() -> findProjLmps(run, 0, t), 2500);
+        });
+    }
+
+    private void findProjLmps(String run, int tries, int t) {
+        site.js("__mpi.isProjPage()", here -> {
+            if (t != token) return;
+            if (here != null && here.optBoolean("ok")) {
                 projRun = run;
                 projRuns = Projection.runTimes(run, System.currentTimeMillis());
                 projIdx = 0;
                 projBest = null;
                 tryRunTime(t);
-            }), 2500);
+                return;
+            }
+            if (tries >= 6) {
+                fail("projection page not found " + here);
+                return;
+            }
+            site.js("__mpi.clickText(" + JSONObject.quote(PROJ_PATH[1]) + ", true)", h1 -> site.handler().postDelayed(() ->
+                    site.js("__mpi.clickText(" + JSONObject.quote(PROJ_PATH[2]) + ")", c -> {
+                        if (t != token) return;
+                        site.log("projection: LMPs item " + c);
+                        site.handler().postDelayed(() -> findProjLmps(run, tries + 1, t), 2500);
+                    }), 900));
         });
     }
 

@@ -206,7 +206,8 @@
     },
 
     // ---- navigation through the site's own menus (dojo menu bar / popup menus)
-    clickText: function (label) {
+    // hoverOnly: just point at it (opens a menu that drops down on hover, without navigating)
+    clickText: function (label, hoverOnly) {
       function norm(x) { return (x || '').toLowerCase().replace(/[^a-z0-9]/g, ''); }
       var want = norm(label), ds = docs(), exact = [], loose = [];
       for (var k = 0; k < ds.length; k++) {
@@ -228,7 +229,7 @@
       var w = target.ownerDocument.defaultView || window;
       var r = target.getBoundingClientRect();
       var o = { bubbles: true, cancelable: true, view: w, clientX: r.left + r.width / 2, clientY: r.top + r.height / 2 };
-      ['mouseover', 'mouseenter', 'mousemove', 'mousedown', 'focus', 'mouseup', 'click'].forEach(function (n) {
+      (hoverOnly ? ['mouseover', 'mouseenter', 'mousemove'] : ['mouseover', 'mouseenter', 'mousemove', 'mousedown', 'focus', 'mouseup', 'click']).forEach(function (n) {
         try {
           if (n === 'focus') { if (target.focus) target.focus(); return; }
           target.dispatchEvent(new w.MouseEvent(n, o));
