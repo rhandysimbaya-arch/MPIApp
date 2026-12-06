@@ -2,15 +2,25 @@
 // Final LMP forecast for the next 5 intervals (port: Forecast.java - keep the two in step).
 //  1. Recent trend: damped Holt smoothing over today's last ~2 hours.
 //  2. History: how the price usually moved from this time of day over the next 25 minutes on
-//     earlier days (saved on this device, see history.js).
-//  3. Blend: history counts more as more days are known (none with <2 days, half with 5+).
+//     earlier days (up to 8 weeks, saved on this device, see history.js). Days are weighted:
+//     same weekday x3, same day type (Mon-Fri / Sat-Sun) x1, other x0.3, times 0.97^days ago.
+//  3. Blend: history counts more as more (effective) days are known (none below 2, half at 5+).
 // The likely range (shaded band) comes from the trend's own one-step errors and the spread of
 // the historical moves.
 
 const STEP = 5 * 60000;
 const DAY = 24 * 3600000;
 const AHEAD = 5;
+const HIST_DAYS = 56;
 const pad = (n) => String(n).padStart(2, '0');
+
+/** How much an earlier day says about today: same weekday, same day type, recency. */
+function dayWeight(T, d) {
+  const a = new Date(T).getDay(), b = new Date(T - d * DAY).getDay();
+  const weekend = (x) => x === 0 || x === 6;
+  const like = a === b ? 3 : weekend(a) === weekend(b) ? 1 : 0.3;
+  return like * Math.pow(0.97, d);
+}
 
 /** ms -> "MM/dd/yyyy HH:mm" (the site's Interval End format, local time). */
 function key(ms) {
@@ -25,7 +35,6 @@ function parseKey(s) {
 }
 
 const mean = (a) => a.reduce((s, x) => s + x, 0) / a.length;
-const sd = (a) => { const m = mean(a); return Math.sqrt(mean(a.map((x) => (x - m) * (x - m)))); };
 
 /**
  * hist: { "MM/dd/yyyy HH:mm": Final LMP } for one node, including today's rows.
@@ -64,14 +73,20 @@ function forecast(hist) {
     damp += Math.pow(phi, k);
     const holt = lvl + damp * tr;
     // same time of day on earlier days: the move from T to T + k intervals
+    let sw = 0, sw2 = 0, sm = 0;
     const moves = [];
-    for (let d = 1; d <= 14; d++) {
+    for (let d = 1; d <= HIST_DAYS; d++) {
       const v0 = hist[key(T - d * DAY)], vk = hist[key(T + k * STEP - d * DAY)];
-      if (typeof v0 === 'number' && typeof vk === 'number') moves.push(vk - v0);
+      if (typeof v0 !== 'number' || typeof vk !== 'number') continue;
+      const wd = dayWeight(T, d);
+      moves.push([vk - v0, wd]);
+      sw += wd; sw2 += wd * wd; sm += wd * (vk - v0);
     }
-    const w = moves.length >= 2 ? Math.min(0.5, 0.1 * moves.length) : 0;
-    const v = w ? (1 - w) * holt + w * (last + mean(moves)) : holt;
-    const spread = w ? sd(moves) : 0;
+    const nEff = sw2 ? (sw * sw) / sw2 : 0; // effective number of days
+    const w = nEff >= 2 ? Math.min(0.5, 0.1 * nEff) : 0;
+    const mv = sw ? sm / sw : 0;
+    const v = w ? (1 - w) * holt + w * (last + mv) : holt;
+    const spread = w ? Math.sqrt(moves.reduce((s2, [m, wd]) => s2 + wd * (m - mv) * (m - mv), 0) / sw) : 0;
     const s = Math.sqrt((1 - w) * sigma * sigma * k + w * spread * spread);
     points.push({ time: key(T + k * STEP), v, lo: v - 1.28 * s, hi: v + 1.28 * s }); // ~80% range
   }
@@ -110,4 +125,4 @@ function backfillTargets(hist, now = Date.now()) {
   return out;
 }
 
-module.exports = { forecast, backfillTargets, intervalEndFor, key, parseKey, STEP };
+module.exports = { forecast, backfillTargets, intervalEndFor, key, parseKey, STEP, HIST_DAYS };

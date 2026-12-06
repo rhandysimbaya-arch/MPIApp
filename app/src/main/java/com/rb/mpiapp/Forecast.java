@@ -14,8 +14,9 @@ import java.util.Map;
  * Final LMP forecast for the next 5 intervals (port of desktop/src/forecast.js - keep in step).
  * 1. Recent trend: damped Holt smoothing over today's last ~2 hours.
  * 2. History: how the price usually moved from this time of day over the next 25 minutes on
- *    earlier days (saved on this phone, see LmpHistory).
- * 3. Blend: history counts more as more days are known (none with <2 days, half with 5+).
+ *    earlier days (up to 8 weeks, saved on this phone, see LmpHistory). Days are weighted:
+ *    same weekday x3, same day type (Mon-Fri / Sat-Sun) x1, other x0.3, times 0.97^days ago.
+ * 3. Blend: history counts more as more (effective) days are known (none below 2, half at 5+).
  * The likely range comes from the trend's typical one-step miss and the spread of past moves.
  */
 final class Forecast {
@@ -23,6 +24,19 @@ final class Forecast {
     static final long STEP = 5 * 60000L;
     private static final long DAY = 24 * 3600000L;
     private static final int AHEAD = 5;
+    static final int HIST_DAYS = 56;
+
+    /** How much an earlier day says about today: same weekday, same day type, recency. */
+    private static double dayWeight(long T, int d) {
+        Calendar c = Calendar.getInstance();
+        c.setTimeInMillis(T);
+        int a = c.get(Calendar.DAY_OF_WEEK);
+        c.setTimeInMillis(T - d * DAY);
+        int b = c.get(Calendar.DAY_OF_WEEK);
+        boolean wa = a == Calendar.SATURDAY || a == Calendar.SUNDAY, wb = b == Calendar.SATURDAY || b == Calendar.SUNDAY;
+        double like = a == b ? 3 : wa == wb ? 1 : 0.3;
+        return like * Math.pow(0.97, d);
+    }
 
     static final class Point {
         final String time;
@@ -58,18 +72,6 @@ final class Forecast {
         } catch (ParseException e) {
             return -1;
         }
-    }
-
-    private static double mean(List<Double> a) {
-        double s = 0;
-        for (double x : a) s += x;
-        return s / a.size();
-    }
-
-    private static double sd(List<Double> a) {
-        double m = mean(a), s = 0;
-        for (double x : a) s += (x - m) * (x - m);
-        return Math.sqrt(s / a.size());
     }
 
     /** Null when there isn't enough data (fewer than 6 intervals in the last 2 hours). */
@@ -111,14 +113,26 @@ final class Forecast {
         for (int k = 1; k <= AHEAD; k++) {
             damp += Math.pow(phi, k);
             double holt = lvl + damp * tr;
-            List<Double> moves = new ArrayList<>();
-            for (int d = 1; d <= 14; d++) {
+            double sw = 0, sw2 = 0, sm = 0;
+            List<double[]> moves = new ArrayList<>();
+            for (int d = 1; d <= HIST_DAYS; d++) {
                 Double v0 = hist.get(key(T - d * DAY)), vk = hist.get(key(T + k * STEP - d * DAY));
-                if (v0 != null && vk != null && !v0.isNaN() && !vk.isNaN()) moves.add(vk - v0);
+                if (v0 == null || vk == null || v0.isNaN() || vk.isNaN()) continue;
+                double wd = dayWeight(T, d);
+                moves.add(new double[]{vk - v0, wd});
+                sw += wd;
+                sw2 += wd * wd;
+                sm += wd * (vk - v0);
             }
-            double w = moves.size() >= 2 ? Math.min(0.5, 0.1 * moves.size()) : 0;
-            double v = w > 0 ? (1 - w) * holt + w * (last + mean(moves)) : holt;
-            double spread = w > 0 ? sd(moves) : 0;
+            double nEff = sw2 > 0 ? sw * sw / sw2 : 0; // effective number of days
+            double w = nEff >= 2 ? Math.min(0.5, 0.1 * nEff) : 0;
+            double mv = sw > 0 ? sm / sw : 0;
+            double v = w > 0 ? (1 - w) * holt + w * (last + mv) : holt;
+            double spread = 0;
+            if (w > 0) {
+                for (double[] m : moves) spread += m[1] * (m[0] - mv) * (m[0] - mv);
+                spread = Math.sqrt(spread / sw);
+            }
             double s = Math.sqrt((1 - w) * sigma * sigma * k + w * spread * spread);
             out.add(new Point(key(T + k * STEP), v, v - 1.28 * s, v + 1.28 * s)); // ~80% range
         }

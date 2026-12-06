@@ -32,12 +32,22 @@ const withHist = Object.assign({}, flat);
 for (let d = 1; d <= 5; d++) for (let k = 0; k <= 5; k++) withHist[key(T - d * DAY + k * STEP)] = 4000 + 300 * k;
 const a = forecast(flat), b = forecast(withHist);
 assert.ok(b.points[4].v > a.points[4].v + 500, 'history pulls the forecast up: ' + b.points[4].v);
-assert.ok(Math.abs(b.points[4].v - (0.5 * 5000 + 0.5 * (5000 + 1500))) < 5, b.points[4].v); // 50/50 blend with 5 days
+assert.ok(b.points[4].v > 5500 && b.points[4].v <= 5750 + 1e-6, b.points[4].v); // at most a 50/50 blend
 
 // one earlier day only -> history ignored
 const oneDay = Object.assign({}, flat);
 for (let k = 0; k <= 5; k++) oneDay[key(T - DAY + k * STEP)] = 4000 + 300 * k;
 assert.ok(Math.abs(forecast(oneDay).points[4].v - a.points[4].v) < 1e-6);
+
+// weekday-aware: same weekday rose on past Fridays, every other day fell -> the forecast rises
+// (12/04/2026 is a Friday; with equal weights the many falling days would win)
+const wk = Object.assign({}, flat);
+for (let d = 1; d <= 14; d++) for (let k = 0; k <= 5; k++) wk[key(T - d * DAY + k * STEP)] = 4000 + (d % 7 === 0 ? 300 : -100) * k;
+assert.ok(forecast(wk).points[4].v > 5000 + 50, 'same weekday dominates: ' + forecast(wk).points[4].v);
+// history up to 8 weeks back counts (only Fridays 3-8 weeks ago known here)
+const old = Object.assign({}, flat);
+for (const d of [21, 28, 35, 42, 49, 56]) for (let k = 0; k <= 5; k++) old[key(T - d * DAY + k * STEP)] = 4000 + 300 * k;
+assert.ok(forecast(old).points[4].v > a.points[4].v + 300, '8-week history used: ' + forecast(old).points[4].v);
 
 // Interval End rule for backfill reads (same as the live rule)
 assert.strictEqual(intervalEndFor(new Date(2026, 11, 3, 15, 5).getTime()), '12/03/2026 15:30');

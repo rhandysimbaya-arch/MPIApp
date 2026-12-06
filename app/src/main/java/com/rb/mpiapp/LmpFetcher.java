@@ -36,6 +36,8 @@ final class LmpFetcher {
     }
 
     static final String[] LMP_PATH = {"Market Result", "DIPC Output Displays", "DIPC LMPs"};
+    static final String[] PROJ_PATH = {"Market Result", "Market Projections Displays", "LMPs"};
+    private boolean projecting = false; // a Market Projections read (the minute ticker lets it finish)
 
     private final Context ctx;
     private final SiteBridge site;
@@ -74,12 +76,53 @@ final class LmpFetcher {
     void cancel() {
         token++;
         busy = false;
+        projecting = false;
         backfillIe = null; // a cancelled backfill just stops (no result)
         backfillDone = null;
     }
 
     boolean backfilling() {
-        return busy && backfillIe != null;
+        return busy && backfillIe != null && !projecting;
+    }
+
+    /**
+     * Reads IEMOP's projection (run = "HAP" | "DAP" | "WAP") for the price node from Market
+     * Projections Displays > LMPs; done gets the rows (value in .fin) or null. The next live
+     * refresh opens DIPC LMPs again by itself.
+     */
+    void readProjection(String run, BackfillDone done) {
+        busy = true;
+        busySince = System.currentTimeMillis();
+        silent = true;
+        projecting = true;
+        backfillIe = "projection";
+        backfillDone = done;
+        final int t = ++token;
+        openProjection(run, 0, t);
+    }
+
+    private void openProjection(String run, int attempt, int t) {
+        walk(PROJ_PATH, 0, 0, t, (ok, missing) -> {
+            if (t != token) return;
+            if (!ok) {
+                fail("projection menu not found: " + missing);
+                return;
+            }
+            site.handler().postDelayed(() -> site.js("__mpi.isProjPage()", here -> {
+                if (t != token) return;
+                if (here == null || !here.optBoolean("ok")) {
+                    if (attempt < 1) openProjection(run, attempt + 1, t);
+                    else fail("projection page not found " + here);
+                    return;
+                }
+                site.js("__mpi.selectAndApply(\"Market Run\"," + JSONObject.quote(run) + ")", sel -> {
+                    if (t != token) return;
+                    site.log("projection: market run " + run + " " + sel);
+                    if (sel == null || !sel.optBoolean("ok")) fail("no Market Run " + run);
+                    else site.handler().postDelayed(() -> filterNode(0, t), 3500);
+                });
+            }), 2500);
+        });
     }
 
     /**
@@ -103,6 +146,7 @@ final class LmpFetcher {
 
     private void endBackfill(List<LmpScreen.Interval> rows) {
         BackfillDone d = backfillDone;
+        projecting = false;
         backfillIe = null;
         backfillDone = null;
         if (d != null) d.done(rows);
@@ -121,6 +165,7 @@ final class LmpFetcher {
     }
 
     private void start(boolean quiet) {
+        projecting = false;
         backfillIe = null;
         backfillDone = null;
         busy = true;
@@ -306,6 +351,10 @@ final class LmpFetcher {
             boolean hasNode = LmpParser.mentions(o, node);
             if (rows != null && rows.length() > 0 && (hasNode || tries >= 12)) {
                 if (!hasNode) site.log("filtered rows for " + node + " not visible yet");
+                if (projecting) {
+                    String first = String.valueOf(rows.opt(0));
+                    site.log("projection: columns " + o.optJSONArray("heads") + " first " + first.substring(0, Math.min(200, first.length())));
+                }
                 List<LmpScreen.Interval> fresh = LmpParser.parse(o, node);
                 if (fresh.isEmpty()) {
                     fail("No LMP rows for " + node + " were found on the page. The Price Node filter didn't apply.");
@@ -334,6 +383,7 @@ final class LmpFetcher {
         busy = false;
         silent = false;
         if (backfillIe != null) {
+            if (projecting) site.log("projection: " + msg);
             endBackfill(null); // backfill problems are never shown
             return;
         }

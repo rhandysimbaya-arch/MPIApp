@@ -378,6 +378,7 @@ public class MainActivity extends AppCompatActivity implements SignInFlow.Host {
         int navy = 0xFF0F4271;
         m.add(0, 16, 2, "Price alert").setIcon(tinted(R.drawable.ic_bell, navy)).setShowAsAction(MenuItem.SHOW_AS_ACTION_NEVER);
         m.add(0, 17, 2, "Price history").setIcon(tinted(R.drawable.ic_list, navy)).setShowAsAction(MenuItem.SHOW_AS_ACTION_NEVER);
+        m.add(0, 18, 2, "Forecast model").setIcon(tinted(R.drawable.ic_chart, navy)).setShowAsAction(MenuItem.SHOW_AS_ACTION_NEVER);
         m.add(0, 14, 3, "Switch to website view").setIcon(tinted(R.drawable.ic_swap, navy)).setShowAsAction(MenuItem.SHOW_AS_ACTION_NEVER);
         m.add(0, 10, 4, "DIPC LMPs").setIcon(tinted(R.drawable.ic_chart, navy)).setShowAsAction(MenuItem.SHOW_AS_ACTION_NEVER);
         m.add(0, 12, 5, "Change price node").setIcon(tinted(R.drawable.ic_place, navy)).setShowAsAction(MenuItem.SHOW_AS_ACTION_NEVER);
@@ -454,6 +455,9 @@ public class MainActivity extends AppCompatActivity implements SignInFlow.Host {
                 return true;
             case 17:
                 HistoryDialog.show(this);
+                return true;
+            case 18:
+                fcModelDialog();
                 return true;
             case 15:
                 setKeepOn(!prefs.getBoolean("keepOn", false));
@@ -586,7 +590,7 @@ public class MainActivity extends AppCompatActivity implements SignInFlow.Host {
         lmpRows.clear();
         lmpRows.addAll(fresh);
         LmpHistory.add(this, node, fresh);
-        lmpScreen.setForecast(Forecast.forecast(LmpHistory.get(this, node)));
+        showForecast(node);
         lmpScreen.setData(node, lmpRows, false);
         lmpUpdatedAt = System.currentTimeMillis();
         lmpInfo();
@@ -608,10 +612,93 @@ public class MainActivity extends AppCompatActivity implements SignInFlow.Host {
         return Forecast.key(Forecast.parseKey(ie) - 60000).substring(0, 10);
     }
 
+    // ------------------------------------------------------------------ forecast model
+    // HAP / DAP / WAP: IEMOP's Market Projections, read again after this long (they change slowly).
+    private static long projEvery(String model) {
+        return "HAP".equals(model) ? 15 * 60000L : "DAP".equals(model) ? 60 * 60000L : 6 * 3600000L;
+    }
+
+    private String projModel = null, projNode = null;
+    private long projAt = 0, projFailedAt = 0;
+    private java.util.Map<String, Double> projMap = null;
+
+    /** The chosen model's forecast on the chart; falls back to the built-in model. */
+    private void showForecast(String node) {
+        String model = LmpSettings.fcModel(this);
+        java.util.Map<String, Double> hist = LmpHistory.get(this, node);
+        if (!"builtin".equals(model)) {
+            boolean fresh = model.equals(projModel) && node.equals(projNode) && projMap != null
+                    && System.currentTimeMillis() - projAt < 3 * projEvery(model);
+            List<Forecast.Point> f = fresh ? Projection.fromProjection(hist, projMap, LmpHistory.get(this, model + "|" + node)) : null;
+            if (f != null) {
+                lmpScreen.setForecast(f, model + " forecast");
+                return;
+            }
+            lmpScreen.setForecast(Forecast.forecast(hist), "built-in forecast (" + model + " not available yet)");
+            return;
+        }
+        lmpScreen.setForecast(Forecast.forecast(hist), "forecast");
+    }
+
+    /** Reads the chosen projection when it is due; true when it runs (it uses this minute's spare time). */
+    private boolean projectionDue() {
+        final String model = LmpSettings.fcModel(this), node = priceNode();
+        if ("builtin".equals(model)) return false;
+        boolean due = !(model.equals(projModel) && node.equals(projNode) && System.currentTimeMillis() - projAt < projEvery(model));
+        if (!due || System.currentTimeMillis() - projFailedAt < 10 * 60000L) return false; // after a failure wait 10 minutes
+        ev("projection: reading " + model + " for " + node);
+        fetcher().readProjection(model, rows -> {
+            if (rows == null || rows.isEmpty()) {
+                projFailedAt = System.currentTimeMillis();
+                ev("projection: " + model + " not available - using the built-in forecast");
+                return;
+            }
+            java.util.Map<String, Double> map = new java.util.HashMap<>();
+            for (LmpScreen.Interval r : rows) {
+                long t = Forecast.parseKey(r.time);
+                if (t >= 0 && !Double.isNaN(r.fin)) map.put(Forecast.key(t), r.fin);
+            }
+            projModel = model;
+            projNode = node;
+            projAt = System.currentTimeMillis();
+            projMap = map;
+            LmpHistory.add(this, model + "|" + node, rows); // its track record, for the bias
+            ev("projection: saved " + map.size() + " " + model + " intervals");
+            if (!lmpRows.isEmpty() && node.equals(priceNode())) {
+                showForecast(node);
+                lmpScreen.setData(node, lmpRows, false);
+            }
+        });
+        return true;
+    }
+
+    private void fcModelDialog() {
+        final String[] values = LmpSettings.FC_MODELS;
+        final String[] names = {"Built-in (weekday-aware)", "HAP \u2014 Hour-Ahead Projection",
+                "DAP \u2014 Day-Ahead Projection", "WAP \u2014 Week-Ahead Projection"};
+        int cur = java.util.Arrays.asList(values).indexOf(LmpSettings.fcModel(this));
+        final int[] pick = {Math.max(0, cur)};
+        new com.google.android.material.dialog.MaterialAlertDialogBuilder(this)
+                .setTitle("Forecast model")
+                .setSingleChoiceItems(names, pick[0], (d, w) -> pick[0] = w)
+                .setPositiveButton("Save", (d, w) -> {
+                    LmpSettings.setFcModel(this, values[pick[0]]);
+                    projFailedAt = 0;
+                    Toast.makeText(this, "Forecast model: " + names[pick[0]], Toast.LENGTH_SHORT).show();
+                    if (!lmpRows.isEmpty()) {
+                        showForecast(priceNode());
+                        lmpScreen.setData(priceNode(), lmpRows, false);
+                    }
+                })
+                .setNegativeButton("Cancel", null)
+                .show();
+    }
+
     private void backfillNext() {
         if (!signIn.ready() || !lmpFlow || fetcher().busy() || backfillFails >= 10) return;
         if (screen != Screen.LMP) return; // not while the user is looking at the website
         if (LmpSettings.msToNextMinute() < 20000) return; // not enough time before the live refresh
+        if (projectionDue()) return; // the projection read uses this minute's spare time
         final String node = priceNode();
         String ie = null;
         for (String x : Forecast.backfillTargets(LmpHistory.get(this, node), System.currentTimeMillis())) {
@@ -651,7 +738,7 @@ public class MainActivity extends AppCompatActivity implements SignInFlow.Host {
             LmpHistory.add(this, node, rows);
             ev("history: saved " + rows.size() + " intervals for " + target);
             if (!lmpRows.isEmpty() && node.equals(priceNode())) {
-                lmpScreen.setForecast(Forecast.forecast(LmpHistory.get(this, node)));
+                showForecast(node);
                 lmpScreen.setData(node, lmpRows, false);
             }
             h.postDelayed(this::backfillNext, 500);

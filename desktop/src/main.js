@@ -11,7 +11,8 @@ const settings = require('./settings');
 const alerts = require('./alerts');
 const savedLogin = require('./savedlogin');
 const history = require('./history');
-const { forecast, backfillTargets, parseKey } = require('./forecast');
+const { forecast, backfillTargets, parseKey, key } = require('./forecast');
+const { fromProjection } = require('./projection');
 const { Site, BASE } = require('./site');
 const { SignIn } = require('./signin');
 const { Fetcher, LMP_PATH } = require('./fetcher');
@@ -73,7 +74,8 @@ function menuState() {
     nodes: settings.nodeList(),
     defaultNode: settings.DEFAULT_NODE,
     alerts: alerts.cfg(),
-    columns: alerts.LMP_COLUMNS
+    columns: alerts.LMP_COLUMNS,
+    fcModel: settings.fcModel()
   });
 }
 
@@ -126,7 +128,7 @@ function onRows(node, rows) {
   lmpUpdatedAt = Date.now();
   history.add(node, rows);
   send('lmp-data', {
-    node, rows, forecast: forecast(history.get(node)),
+    node, rows, ...currentForecast(node),
     info: 'Interval End ' + fetcher.target + '  •  Updated ' + fmtClock(lmpUpdatedAt) + '  •  auto every minute'
   });
   setTimeout(backfillNext, 1500);
@@ -142,9 +144,47 @@ const dayFails = {}; // a day whose reads keep returning nothing (e.g. older tha
 let backfillFails = 0;
 const dayOf = (ie) => require('./forecast').key(parseKey(ie) - 60000).slice(0, 10); // 00:00 belongs to the day before
 
+// ------------------------------------------------------------------ forecast model
+// HAP / DAP / WAP: IEMOP's Market Projections, read again after this long (they change slowly).
+const PROJ_EVERY = { HAP: 15 * 60000, DAP: 60 * 60000, WAP: 6 * 3600000 };
+let proj = null; // latest projection read { model, node, at, map: { key: value } }
+let projFailedAt = 0;
+
+/** { forecast, fcLabel } for the chosen model; falls back to the built-in model. */
+function currentForecast(node) {
+  const model = settings.fcModel(), hist = history.get(node);
+  if (model !== 'builtin') {
+    const fresh = proj && proj.model === model && proj.node === node && Date.now() - proj.at < 3 * PROJ_EVERY[model];
+    const f = fresh ? fromProjection(hist, proj.map, history.get(model + '|' + node)) : null;
+    if (f) return { forecast: f, fcLabel: model + ' forecast' };
+    return { forecast: forecast(hist), fcLabel: 'built-in forecast (' + model + ' not available yet)' };
+  }
+  return { forecast: forecast(hist), fcLabel: 'forecast' };
+}
+
+/** Reads the chosen projection when it is due. Returns true when it ran (it uses this minute's spare time). */
+async function projectionDue() {
+  const model = settings.fcModel(), node = settings.priceNode();
+  if (model === 'builtin') return false;
+  const due = !(proj && proj.model === model && proj.node === node && Date.now() - proj.at < PROJ_EVERY[model]);
+  if (!due || Date.now() - projFailedAt < 10 * 60000) return false; // after a failure wait 10 minutes
+  log('projection: reading ' + model + ' for ' + node);
+  const rows = await fetcher.readProjection(model);
+  if (rows === undefined) return true; // interrupted: try again next time
+  if (!rows || !rows.length) { projFailedAt = Date.now(); log('projection: ' + model + ' not available - using the built-in forecast'); return true; }
+  const map = {};
+  for (const r of rows) { const t = parseKey(r.time); if (!isNaN(t) && isFinite(r.fin)) map[key(t)] = r.fin; }
+  proj = { model, node, at: Date.now(), map };
+  history.add(model + '|' + node, rows); // its track record, for the bias
+  log('projection: saved ' + Object.keys(map).length + ' ' + model + ' intervals');
+  if (lmpRows.length) send('lmp-forecast', currentForecast(node));
+  return true;
+}
+
 async function backfillNext() {
   if (!signIn.ready() || !lmpFlow || fetcher.busy || backfillFails >= 10 || mode === 'web') return; // not while the user watches the site
   if (settings.msToNextMinute() < 20000) return; // not enough time before the live refresh
+  if (await projectionDue()) return; // the projection read used this minute's spare time
   const node = settings.priceNode();
   const ie = backfillTargets(history.get(node)).find((x) => !tried.has(node + '|' + x) && (dayFails[node + '|' + dayOf(x)] || 0) < 3);
   if (!ie) return;
@@ -168,7 +208,7 @@ async function backfillNext() {
   dayFails[node + '|' + dayOf(ie)] = 0;
   history.add(node, rows);
   log('history: saved ' + rows.length + ' intervals for ' + ie);
-  if (lmpRows.length && node === settings.priceNode()) send('lmp-forecast', { forecast: forecast(history.get(node)) });
+  if (lmpRows.length && node === settings.priceNode()) send('lmp-forecast', currentForecast(node));
   setTimeout(backfillNext, 500);
 }
 
@@ -386,6 +426,13 @@ ipcMain.on('login', (e, d) => {
   else if (d.pass) savedLogin.save(d.pass);
   signIn.login(d.user, d.pass);
 });
+ipcMain.on('set-fc-model', (e, d) => {
+  settings.setFcModel(d.model);
+  projFailedAt = 0;
+  menuState();
+  if (lmpRows.length) send('lmp-forecast', currentForecast(settings.priceNode()));
+  toast('Forecast model: ' + (d.model === 'builtin' ? 'Built-in (weekday-aware)' : d.model));
+});
 ipcMain.on('get-history', (e) => { e.returnValue = history.all(); });
 ipcMain.on('history-export', async (e, d) => {
   const r = await dialog.showSaveDialog(win, { defaultPath: path.join(app.getPath('documents'), d.name), filters: [{ name: 'CSV', extensions: ['csv'] }] });
@@ -519,6 +566,8 @@ function debugShots() {
     ui.webContents.executeJavaScript("document.getElementById('alarm').classList.add('hidden'); historyDialog()");
   }, 9500);
   setTimeout(() => shot('6-history'), 10500);
+  setTimeout(() => ui.webContents.executeJavaScript('closeDialog(); fcModelDialog()'), 11000);
+  setTimeout(() => shot('7-fc-model'), 11800);
   const h = {};
   sample.forEach((r) => { h[r.time] = r.fin; });
   const fcSample = forecast(h);
@@ -526,7 +575,7 @@ function debugShots() {
   setTimeout(() => shot('4-dashboard'), 7500);
   setTimeout(() => ring('Final LMP above your cap', '14SRL_T1L1\n15:40  Final LMP \u20B15,446.67  (cap \u20B15,000.00)'), 8000);
   setTimeout(() => shot('5-alarm'), 9000);
-  setTimeout(() => app.quit(), 11500);
+  setTimeout(() => app.quit(), 12500);
 }
 
 // ------------------------------------------------------------------ app

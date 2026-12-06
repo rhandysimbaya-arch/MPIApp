@@ -10,10 +10,10 @@ import java.util.Iterator;
 import java.util.List;
 import java.util.Map;
 
-/** Saved Final LMP per interval and price node (last 14 days) on this phone, for the forecast. */
+/** Saved Final LMP per interval and price node (last 8 weeks) on this phone, for the forecast. */
 final class LmpHistory {
 
-    private static final long KEEP_MS = 14 * 24 * 3600000L;
+    private static final long KEEP_MS = Forecast.HIST_DAYS * 24 * 3600000L; // 8 weeks
 
     private LmpHistory() {
     }
@@ -24,7 +24,9 @@ final class LmpHistory {
 
     /** Price nodes that have saved history. */
     static List<String> nodes(Context c) {
-        return new java.util.ArrayList<>(prefs(c).getAll().keySet());
+        List<String> out = new java.util.ArrayList<>();
+        for (String k : prefs(c).getAll().keySet()) if (!k.contains("|")) out.add(k); // "HAP|node" = projections
+        return out;
     }
 
     /** "MM/dd/yyyy HH:mm" -> Final LMP for the node. */

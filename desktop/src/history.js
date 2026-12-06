@@ -1,12 +1,12 @@
 'use strict';
-// Saved Final LMP per interval and price node (last 14 days), for the forecast.
+// Saved Final LMP per interval and price node (last 8 weeks), for the forecast.
 // Kept in its own file (history.json in the app data folder) so settings stay small.
 const fs = require('fs');
 const path = require('path');
 const { app } = require('electron');
-const { key, parseKey } = require('./forecast');
+const { key, parseKey, HIST_DAYS } = require('./forecast');
 
-const KEEP_MS = 14 * 24 * 3600000;
+const KEEP_MS = HIST_DAYS * 24 * 3600000; // 8 weeks
 const file = () => path.join(app.getPath('userData'), 'history.json');
 let data = null;
 
@@ -38,7 +38,11 @@ function add(node, rows) {
   } catch (e) { /* best effort */ }
 }
 
-/** Everything: { node: { key: value } }. */
-function all() { return load(); }
+/** Saved Final LMP for every price node: { node: { key: value } } (projections, "HAP|node", left out). */
+function all() {
+  const out = {};
+  for (const k of Object.keys(load())) if (!k.includes('|')) out[k] = data[k];
+  return out;
+}
 
 module.exports = { get, add, all };

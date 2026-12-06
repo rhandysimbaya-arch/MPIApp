@@ -41,6 +41,8 @@ function parse(o, node) {
     else if (fI < 0 && l.includes('final')) fI = j;
     else if (rI < 0 && l.includes('rtd')) rI = j;
   });
+  // no "Final" column (Market Projections): the plain LMP column holds the value
+  if (fI < 0) fI = hd.findIndex((h) => /\blmp\b/i.test(h) && !/rtd|\bap\b|sec|psm/i.test(h));
   const lowNode = node.toLowerCase();
   const sample = rows.find((r) => JSON.stringify(r).toLowerCase().includes(lowNode)) || rows[0];
   if (sample) {

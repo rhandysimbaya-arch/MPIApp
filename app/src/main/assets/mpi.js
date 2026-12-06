@@ -580,6 +580,17 @@
     },
 
     // True when the DIPC LMPs display is open: breadcrumb names it and the grid has the LMP columns.
+    // Market Result > Market Projections Displays > LMPs (HAP / DAP / WAP)?
+    isProjPage: function () {
+      var ds = docs(), crumb = false, node = false;
+      for (var k = 0; k < ds.length; k++) {
+        var t = txt(ds[k]).replace(/\s+/g, ' ');
+        if (/Market Projections Displays\s*\S?\s*LMPs/i.test(t)) crumb = true;
+        if (/Price Node/i.test(t)) node = true;
+      }
+      return JSON.stringify({ ok: crumb && node, crumb: crumb, node: node });
+    },
+
     isLmpPage: function () {
       var ds = docs(), crumb = false, cols = false;
       for (var k = 0; k < ds.length; k++) {

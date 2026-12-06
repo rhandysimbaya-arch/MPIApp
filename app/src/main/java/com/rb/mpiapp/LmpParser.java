@@ -65,6 +65,11 @@ final class LmpParser {
             else if (fI < 0 && h.contains("final")) fI = j;
             else if (rI < 0 && h.contains("rtd")) rI = j;
         }
+        // no "Final" column (Market Projections): the plain LMP column holds the value
+        for (int j = 0; j < hd.length && fI < 0; j++) {
+            String h = hd[j].toLowerCase(Locale.US);
+            if (h.matches(".*\\blmp\\b.*") && !h.matches(".*(rtd|\\bap\\b|sec|psm).*")) fI = j;
+        }
         // then fall back to looking at the values themselves
         JSONArray sample = null;
         for (int i = 0; i < rows.length() && sample == null; i++) {

@@ -7,6 +7,7 @@ const settings = require('./settings');
 const parser = require('./parser');
 
 const LMP_PATH = ['Market Result', 'DIPC Output Displays', 'DIPC LMPs'];
+const PROJ_PATH = ['Market Result', 'Market Projections Displays', 'LMPs'];
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 class Cancelled extends Error {}
 
@@ -47,6 +48,45 @@ class Fetcher {
       return await this._readRows(node, t);
     } catch (e) {
       return e instanceof Cancelled ? undefined : null; // undefined = stopped for the live refresh, not a failure
+    } finally {
+      if (t === this.token) { this.busy = false; this.silent = false; this.kind = ''; }
+    }
+  }
+
+  /**
+   * Reads IEMOP's projection (run = 'HAP' | 'DAP' | 'WAP') for the price node from
+   * Market Projections Displays > LMPs. Returns parsed rows (value in .fin), null on failure,
+   * undefined when cancelled. The next live refresh opens DIPC LMPs again by itself.
+   */
+  async readProjection(run) {
+    this.busy = true;
+    this.busySince = Date.now();
+    this.silent = true;
+    this.kind = 'projection';
+    const t = ++this.token;
+    const site = this.h.site;
+    try {
+      let here = null;
+      for (let attempt = 0; attempt < 2 && !(here && here.ok); attempt++) {
+        await this._walk(PROJ_PATH, t, 1500);
+        await sleep(2500);
+        here = await site.js('__mpi.isProjPage()');
+        this._check(t);
+      }
+      if (!(here && here.ok)) { this.h.log('projection: page not found ' + JSON.stringify(here)); return null; }
+      const sel = await site.js('__mpi.selectAndApply("Market Run",' + JSON.stringify(run) + ')');
+      this.h.log('projection: market run ' + run + ' ' + JSON.stringify(sel));
+      if (!(sel && sel.ok)) return null;
+      await sleep(3500);
+      const node = settings.priceNode();
+      await this._filterNode(node, t);
+      const g = await site.js('__mpi.grid(' + JSON.stringify(node) + ')');
+      if (g && g.rows) this.h.log('projection: columns ' + JSON.stringify(g.heads) + ' first ' + JSON.stringify(g.rows[0] || []).slice(0, 200));
+      return await this._readRows(node, t);
+    } catch (e) {
+      if (e instanceof Cancelled) return undefined;
+      this.h.log('projection: ' + e.message);
+      return null;
     } finally {
       if (t === this.token) { this.busy = false; this.silent = false; this.kind = ''; }
     }
@@ -235,4 +275,4 @@ class Fetcher {
   }
 }
 
-module.exports = { Fetcher, LMP_PATH };
+module.exports = { Fetcher, LMP_PATH, PROJ_PATH };
