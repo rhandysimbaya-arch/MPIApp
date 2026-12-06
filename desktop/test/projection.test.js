@@ -35,4 +35,10 @@ f = fromProjection(act2, p5, past);
 assert.ok(Math.abs(f.points[0].v - (5010 - 200)) < 1e-6, f.points[0].v);
 assert.ok(f.points[0].hi - f.points[0].lo < 1, 'consistent miss -> narrow band');
 
+// Run Time choices: HAP newest runs first; DAP / WAP today's 00:00 run
+const { runTimes, coversAhead } = require('../src/projection');
+const now = new Date(2026, 11, 6, 15, 42).getTime();
+assert.deepStrictEqual(runTimes('HAP', now), ['12/06/2026 15:35', '12/06/2026 15:00', '12/06/2026 14:00']);
+assert.deepStrictEqual(runTimes('DAP', now), ['12/06/2026 00:00']);
+assert.ok(coversAhead([{ time: '12/06/2026 16:10' }], now) && !coversAhead([{ time: '12/06/2026 16:00' }], now));
 console.log('projection ok');

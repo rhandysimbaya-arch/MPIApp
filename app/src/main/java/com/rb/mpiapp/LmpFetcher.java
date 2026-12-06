@@ -38,6 +38,10 @@ final class LmpFetcher {
     static final String[] LMP_PATH = {"Market Result", "DIPC Output Displays", "DIPC LMPs"};
     static final String[] PROJ_PATH = {"Market Result", "Market Projections Displays", "LMPs"};
     private boolean projecting = false; // a Market Projections read (the minute ticker lets it finish)
+    private String projRun = null;
+    private List<String> projRuns = null; // Run Time values to try, newest first
+    private int projIdx = 0;
+    private List<LmpScreen.Interval> projBest = null;
 
     private final Context ctx;
     private final SiteBridge site;
@@ -115,14 +119,36 @@ final class LmpFetcher {
                     else fail("projection page not found " + here);
                     return;
                 }
-                site.js("__mpi.selectAndApply(\"Market Run\"," + JSONObject.quote(run) + ")", sel -> {
-                    if (t != token) return;
-                    site.log("projection: market run " + run + " " + sel);
-                    if (sel == null || !sel.optBoolean("ok")) fail("no Market Run " + run);
-                    else site.handler().postDelayed(() -> filterNode(0, t), 3500);
-                });
+                projRun = run;
+                projRuns = Projection.runTimes(run, System.currentTimeMillis());
+                projIdx = 0;
+                projBest = null;
+                tryRunTime(t);
             }), 2500);
         });
+    }
+
+    /** The Run Time box starts at today 00:00: set it, choose the Market Run, Apply, then filter and read. */
+    private void tryRunTime(int t) {
+        final String rt = projRuns.get(projIdx);
+        site.js("__mpi.setField(\"Run Time\"," + JSONObject.quote(rt) + ")", f ->
+                site.js("__mpi.selectAndApply(\"Market Run\"," + JSONObject.quote(projRun) + ")", sel -> {
+                    if (t != token) return;
+                    site.log("projection: " + projRun + " run " + rt + " " + (f != null && f.optBoolean("ok")) + " " + sel);
+                    if (sel == null || !sel.optBoolean("ok")) fail("no Market Run " + projRun);
+                    else site.handler().postDelayed(() -> filterNode(0, t), 3500);
+                }));
+    }
+
+    /** A projection read finished (rows or null): keep the best, stop when it reaches far enough ahead. */
+    private boolean projectionStep(List<LmpScreen.Interval> rows) {
+        if (rows != null && !rows.isEmpty()) projBest = rows;
+        if (Projection.coversAhead(rows, System.currentTimeMillis()) || projIdx + 1 >= projRuns.size()) return false;
+        projIdx++;
+        busy = true;
+        silent = true;
+        tryRunTime(token);
+        return true; // still going
     }
 
     /**
@@ -147,6 +173,7 @@ final class LmpFetcher {
     private void endBackfill(List<LmpScreen.Interval> rows) {
         BackfillDone d = backfillDone;
         projecting = false;
+        projRuns = null;
         backfillIe = null;
         backfillDone = null;
         if (d != null) d.done(rows);
@@ -361,7 +388,9 @@ final class LmpFetcher {
                 } else {
                     busy = false;
                     silent = false;
-                    if (backfillIe != null) endBackfill(fresh);
+                    if (projecting && projRuns != null) {
+                        if (!projectionStep(fresh)) endBackfill(projBest);
+                    } else if (backfillIe != null) endBackfill(fresh);
                     else out.rows(node, fresh);
                 }
             } else if (tries < 20) {
@@ -383,7 +412,14 @@ final class LmpFetcher {
         busy = false;
         silent = false;
         if (backfillIe != null) {
-            if (projecting) site.log("projection: " + msg);
+            if (projecting) {
+                site.log("projection: " + msg);
+                if (projRuns != null && projectionStep(null)) return; // try the next Run Time
+                List<LmpScreen.Interval> best = projBest;
+                projRuns = null;
+                endBackfill(best);
+                return;
+            }
             endBackfill(null); // backfill problems are never shown
             return;
         }

@@ -39,6 +39,12 @@ Both apps (Android + desktop) behave the same. Alarms stay on real data only.
 6. Picker UI + chart title (desktop app.js, Android menu + LmpScreen).
 7. Verify: unit tests, desktop screenshot, both CI builds.
 
+## Learned from the user's screenshots (Regional Summary page, 12/06)
+- Filters: Market Run (HAP/DAP/WAP), Region Name, **Run Time** (starts at today 00:00), Scenario,
+  Commodity, Apply. HAP = 5-minute intervals for the hour after its run; DAP/WAP = hourly.
+- So the app sets Run Time: HAP tries the newest runs (now−5 min, this hour, last hour) until the
+  read reaches 25 minutes ahead; DAP/WAP use today's 00:00 run.
+
 ## Not verified (no access)
 The Market Projections LMPs page layout. The first real read writes its grid headers and
 first rows to the event log ("projection: …") so it can be corrected from one screenshot.

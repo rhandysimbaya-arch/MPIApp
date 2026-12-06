@@ -44,6 +44,39 @@ final class Projection {
         return lo < times.length && times[lo] - t < HOUR ? times[lo] : -1;
     }
 
+    /**
+     * Run Time values to try on the Market Projections page (its box starts at today 00:00).
+     * HAP covers the hour after its run in 5-minute steps, so the newest run is wanted;
+     * DAP / WAP are hourly and today's 00:00 run covers the whole day.
+     */
+    static List<String> runTimes(String model, long now) {
+        List<String> out = new ArrayList<>();
+        Calendar c = Calendar.getInstance();
+        c.setTimeInMillis(now);
+        if (!"HAP".equals(model)) {
+            c.set(Calendar.HOUR_OF_DAY, 0);
+            c.set(Calendar.MINUTE, 0);
+            c.set(Calendar.SECOND, 0);
+            c.set(Calendar.MILLISECOND, 0);
+            out.add(Forecast.key(c.getTimeInMillis()));
+            return out;
+        }
+        long five = (now / Forecast.STEP) * Forecast.STEP;
+        c.set(Calendar.MINUTE, 0);
+        c.set(Calendar.SECOND, 0);
+        c.set(Calendar.MILLISECOND, 0);
+        for (String k : new String[]{Forecast.key(five - Forecast.STEP), Forecast.key(c.getTimeInMillis()), Forecast.key(c.getTimeInMillis() - HOUR)})
+            if (!out.contains(k)) out.add(k);
+        return out;
+    }
+
+    /** Does a projection read reach far enough ahead (25 minutes after now)? */
+    static boolean coversAhead(List<LmpScreen.Interval> rows, long now) {
+        if (rows == null) return false;
+        for (LmpScreen.Interval r : rows) if (Forecast.parseKey(r.time) >= now + AHEAD * Forecast.STEP) return true;
+        return false;
+    }
+
     private static int hourOf(long t) {
         Calendar c = Calendar.getInstance();
         c.setTimeInMillis(t);

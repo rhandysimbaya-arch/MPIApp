@@ -4,6 +4,7 @@
 // set Interval End and Apply -> filter Price Node with the grid's InLine filter -> read the rows.
 // Each run has a token; starting a new run cancels the old one.
 const settings = require('./settings');
+const { runTimes, coversAhead } = require('./projection');
 const parser = require('./parser');
 
 const LMP_PATH = ['Market Result', 'DIPC Output Displays', 'DIPC LMPs'];
@@ -74,15 +75,25 @@ class Fetcher {
         this._check(t);
       }
       if (!(here && here.ok)) { this.h.log('projection: page not found ' + JSON.stringify(here)); return null; }
-      const sel = await site.js('__mpi.selectAndApply("Market Run",' + JSON.stringify(run) + ')');
-      this.h.log('projection: market run ' + run + ' ' + JSON.stringify(sel));
-      if (!(sel && sel.ok)) return null;
-      await sleep(3500);
+      // the Run Time box starts at today 00:00: try the newest runs that reach 25 minutes ahead
       const node = settings.priceNode();
-      await this._filterNode(node, t);
-      const g = await site.js('__mpi.grid(' + JSON.stringify(node) + ')');
-      if (g && g.rows) this.h.log('projection: columns ' + JSON.stringify(g.heads) + ' first ' + JSON.stringify(g.rows[0] || []).slice(0, 200));
-      return await this._readRows(node, t);
+      let best = null;
+      for (const rt of runTimes(run)) {
+        const f = await site.js('__mpi.setField("Run Time",' + JSON.stringify(rt) + ')');
+        const sel = await site.js('__mpi.selectAndApply("Market Run",' + JSON.stringify(run) + ')');
+        this.h.log('projection: ' + run + ' run ' + rt + ' ' + JSON.stringify(f && f.ok) + ' ' + JSON.stringify(sel));
+        this._check(t);
+        if (!(sel && sel.ok)) return null;
+        await sleep(3500);
+        await this._filterNode(node, t);
+        const g = await site.js('__mpi.grid(' + JSON.stringify(node) + ')');
+        if (g && g.rows) this.h.log('projection: columns ' + JSON.stringify(g.heads) + ' first ' + JSON.stringify(g.rows[0] || []).slice(0, 200));
+        let rows = null;
+        try { rows = await this._readRows(node, t); } catch (e) { if (e instanceof Cancelled) throw e; }
+        if (rows && rows.length) best = rows;
+        if (coversAhead(rows)) return rows;
+      }
+      return best;
     } catch (e) {
       if (e instanceof Cancelled) return undefined;
       this.h.log('projection: ' + e.message);

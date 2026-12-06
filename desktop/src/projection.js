@@ -60,4 +60,23 @@ function fromProjection(actual, proj, projHist) {
   };
 }
 
-module.exports = { fromProjection };
+/**
+ * Run Time values to try on the Market Projections page (its box starts at today 00:00).
+ * HAP covers the hour after its run in 5-minute steps, so the newest run is wanted;
+ * DAP / WAP are hourly and today's 00:00 run covers the whole day.
+ */
+function runTimes(model, now = Date.now()) {
+  const d = new Date(now);
+  if (model !== 'HAP') { d.setHours(0, 0, 0, 0); return [key(d.getTime())]; }
+  const five = Math.floor(now / STEP) * STEP;
+  d.setMinutes(0, 0, 0);
+  const out = [key(five - STEP), key(d.getTime()), key(d.getTime() - HOUR)];
+  return out.filter((x, i) => out.indexOf(x) === i);
+}
+
+/** Does a projection read reach far enough ahead (25 minutes after now)? */
+function coversAhead(rows, now = Date.now()) {
+  return (rows || []).some((r) => parseKey(r.time) >= now + AHEAD * STEP);
+}
+
+module.exports = { fromProjection, runTimes, coversAhead };
