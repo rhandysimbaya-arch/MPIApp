@@ -270,6 +270,23 @@ final class LmpFetcher {
             done.done(true, null);
             return;
         }
+        // after a walk that didn't land (navAttempt > 0), tap the items like a finger would:
+        // the site sometimes ignores script clicks on its menus
+        if (navAttempt > 0 && tries == 0) {
+            site.js("__mpi.whereText(" + JSONObject.quote(path[i]) + ")", w -> {
+                if (t != token) return;
+                JSONObject it = firstItem(w);
+                if (it == null) {
+                    walk(path, i, 1, t, done); // not on screen: fall back to the script click
+                    return;
+                }
+                site.tap((float) it.optDouble("x"), (float) it.optDouble("y"));
+                site.log("menu: " + path[i] + " (tap)");
+                progress("Opening " + path[i] + "...");
+                site.handler().postDelayed(() -> walk(path, i + 1, 0, t, done), navDelay);
+            });
+            return;
+        }
         site.js("__mpi.clickText(" + JSONObject.quote(path[i]) + ")", o -> {
             if (t != token) return;
             if (o != null && o.optBoolean("ok")) {

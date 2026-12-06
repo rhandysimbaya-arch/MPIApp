@@ -205,6 +205,11 @@ class Fetcher {
           await sleep(1200);
         }
         await this.h.site.inject();
+        // a retry (slower delay) taps like a person would: the site sometimes ignores script clicks
+        if (tries === 0 && delay > 1500) {
+          const w = await this.h.site.js('__mpi.whereText(' + JSON.stringify(label) + ')');
+          if (w && w.ok) { await this.h.site.tap(w.items[0].x, w.items[0].y); ok = true; this.h.log('menu: ' + label + ' (click)'); continue; }
+        }
         const o = await this.h.site.js('__mpi.clickText(' + JSON.stringify(label) + ')');
         this._check(t);
         if (o && o.ok) ok = true;
