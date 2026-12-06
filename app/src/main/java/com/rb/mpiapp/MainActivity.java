@@ -617,6 +617,31 @@ public class MainActivity extends AppCompatActivity implements SignInFlow.Host {
         lmpScreen.setForecast(Forecast.forecast(LmpHistory.get(this, node)));
     }
 
+    /** ⋮ → Event log: what the app did, newest last (for troubleshooting; can be copied). */
+    private void eventLogDialog() {
+        final String text = evText();
+        android.widget.TextView tv = new android.widget.TextView(this);
+        tv.setText(text.isEmpty() ? "(nothing yet)" : text);
+        tv.setTypeface(android.graphics.Typeface.MONOSPACE);
+        tv.setTextSize(11);
+        tv.setTextIsSelectable(true);
+        int p = (int) (16 * getResources().getDisplayMetrics().density);
+        tv.setPadding(p, p / 2, p, 0);
+        android.widget.ScrollView sv = new android.widget.ScrollView(this);
+        sv.addView(tv);
+        sv.post(() -> sv.fullScroll(android.view.View.FOCUS_DOWN)); // newest at the bottom
+        new com.google.android.material.dialog.MaterialAlertDialogBuilder(this)
+                .setTitle("Event log")
+                .setView(sv)
+                .setPositiveButton("Close", null)
+                .setNeutralButton("Copy", (d, w) -> {
+                    android.content.ClipboardManager cm = (android.content.ClipboardManager) getSystemService(CLIPBOARD_SERVICE);
+                    if (cm != null) cm.setPrimaryClip(android.content.ClipData.newPlainText("MPI UIP event log", text));
+                    Toast.makeText(this, "Event log copied", Toast.LENGTH_SHORT).show();
+                })
+                .show();
+    }
+
     private void backfillNext() {
         if (!signIn.ready() || !lmpFlow || fetcher().busy() || backfillFails >= 10) return;
         if (screen != Screen.LMP) return; // not while the user is looking at the website
