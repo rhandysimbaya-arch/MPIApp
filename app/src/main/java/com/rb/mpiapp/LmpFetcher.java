@@ -289,9 +289,41 @@ final class LmpFetcher {
                 site.js("__mpi.clickFunnel()", o -> {
                     if (t != token) return;
                     site.log("funnel: " + (o == null ? "error" : o.toString()));
-                    site.handler().postDelayed(() -> fillFilter(node, 0, t, round), 1500);
+                    site.handler().postDelayed(() -> waitForRow(node, 0, t, round), 1000);
                 });
             });
+        });
+    }
+
+    /**
+     * The funnel works like a switch and the row can take a while on a slow connection: wait up to
+     * 12 s for it before trying again (clicking again while it's still opening would close it).
+     */
+    private void waitForRow(String node, int waited, int t, int round) {
+        if (t != token) return;
+        site.js("__mpi.inlineOpen()", open -> {
+            if (t != token) return;
+            if (open != null && open.optBoolean("ok")) fillFilter(node, 0, t, round);
+            else if (waited < 12) site.handler().postDelayed(() -> waitForRow(node, waited + 1, t, round), 1000);
+            else nextRound(node, t, round);
+        });
+    }
+
+    private void nextRound(String node, int t, int round) {
+        if (round < 2) {
+            site.log("filter row didn't open (round " + (round + 1) + ") - clicking the funnel again");
+            site.handler().postDelayed(() -> filterNode(0, t, round + 1), 1000);
+            return;
+        }
+        // last ways: the page filter's Price Node list (it only fills in once opened), then read
+        // whatever the table shows - the node's rows are used if they're on the page
+        site.log("funnel filter box not found - trying the Price Node dropdown");
+        site.js("__mpi.loadNodeOptions()", l -> {
+            site.log("dropdown list: " + l);
+            site.handler().postDelayed(() -> site.js("__mpi.selectAndApply(\"Price Node\"," + JSONObject.quote(node) + ")", r -> {
+                site.log("dropdown: " + (r == null ? "error" : r.toString()));
+                site.handler().postDelayed(() -> readRows(node, 0, t), 2500);
+            }), 2500);
         });
     }
 
@@ -305,15 +337,8 @@ final class LmpFetcher {
                 site.handler().postDelayed(() -> readRows(node, 0, t), 2000);
             } else if (tries < 3) {
                 site.handler().postDelayed(() -> fillFilter(node, tries + 1, t, round), 800);
-            } else if (round < 3) {
-                site.log("filter box not ready (round " + (round + 1) + ") - opening the filter row again");
-                site.handler().postDelayed(() -> filterNode(0, t, round + 1), 1500);
             } else {
-                site.log("funnel filter box not found - trying the Price Node dropdown");
-                site.js("__mpi.selectAndApply(\"Price Node\"," + JSONObject.quote(node) + ")", r -> {
-                    site.log("dropdown: " + (r == null ? "error" : r.toString()));
-                    site.handler().postDelayed(() -> readRows(node, 0, t), 2000);
-                });
+                nextRound(node, t, round); // the row closed (the grid redraws after Apply)
             }
         });
     }

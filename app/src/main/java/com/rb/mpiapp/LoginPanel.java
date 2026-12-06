@@ -65,6 +65,22 @@ final class LoginPanel {
         tvReadyHint = a.findViewById(R.id.tvReadyHint);
         cbRemember = a.findViewById(R.id.cbRemember);
         cbRemember.setChecked(SavedLogin.on(a));
+        // the keyboard opens only when a field is tapped - not when the form becomes ready or is
+        // filled in automatically (remembered password / autofill)
+        for (EditText e : new EditText[]{inUser, inPass}) {
+            e.setShowSoftInputOnFocus(false);
+            e.setOnTouchListener((v, ev) -> {
+                if (ev.getAction() == android.view.MotionEvent.ACTION_UP && v.isEnabled()) {
+                    v.requestFocus();
+                    v.post(() -> {
+                        android.view.inputmethod.InputMethodManager im =
+                                (android.view.inputmethod.InputMethodManager) a.getSystemService(android.content.Context.INPUT_METHOD_SERVICE);
+                        if (im != null) im.showSoftInput(v, 0);
+                    });
+                }
+                return false;
+            });
+        }
 
         inUser.setText(savedUser);
         btnLogin.setOnClickListener(v -> {

@@ -432,6 +432,29 @@
       return JSON.stringify({ ok: false, why: 'no dropdown option ' + value });
     },
 
+    // The page filter's Price Node list only fills in when someone opens it: open it (and its list
+    // button) so selectAndApply can then find the node. Returns how many options it has now.
+    loadNodeOptions: function () {
+      var ds = docs(), n = 0, poked = 0;
+      for (var k = 0; k < ds.length; k++) {
+        var d = ds[k], w = d.defaultView || window;
+        var box = d.querySelector('[id*="PnodeName"],[id*="pnodename"]');
+        var cell = box ? (box.closest('td') || box.parentElement) : null;
+        var row = cell ? (cell.parentElement || cell) : null;
+        if (!row) continue;
+        var els = row.querySelectorAll('select,img,button,input[type=button],[role=button],.dijitArrowButton,.dijitButtonNode');
+        for (var i = 0; i < els.length; i++) {
+          ['mousedown', 'focus', 'mouseup', 'click'].forEach(function (ev) {
+            try { els[i].dispatchEvent(ev === 'focus' ? new w.FocusEvent('focus') : new w.MouseEvent(ev, { bubbles: true, cancelable: true, view: w })); } catch (e) {}
+          });
+          poked++;
+        }
+        var sl = row.querySelector('select');
+        if (sl) n = sl.options.length;
+      }
+      return JSON.stringify({ ok: poked > 0, poked: poked, options: n });
+    },
+
     // Describes the filter controls on the page, for troubleshooting.
     diag: function (node) {
       var out = [], self = this;

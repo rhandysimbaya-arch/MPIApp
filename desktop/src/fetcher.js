@@ -193,32 +193,39 @@ class Fetcher {
       await sleep(1000);
     }
     // The grid redraws after Apply (closing the InLine filter row), so open the row and fill it in
-    // rounds: if the box vanished before it could be filled, open the row again.
-    for (let round = 0; round < 4; round++) {
+    // rounds. The funnel works like a switch and the row can be slow on a slow connection: after a
+    // click wait up to 12 s for it (clicking again while it's still opening would close it).
+    for (let round = 0; round < 3; round++) {
       let open = await site.js('__mpi.inlineOpen()');
-      for (let clicks = 0; clicks < 3 && !(open && open.ok); clicks++) {
+      if (!(open && open.ok)) {
         this._check(t);
         const f = await site.js('__mpi.clickFunnel()');
         this.h.log('funnel: ' + JSON.stringify(f));
-        for (let w = 0; w < 4 && !(open && open.ok); w++) { await sleep(1000); open = await site.js('__mpi.inlineOpen()'); }
+        for (let w = 0; w < 12 && !(open && open.ok); w++) { await sleep(1000); this._check(t); open = await site.js('__mpi.inlineOpen()'); }
       }
-      for (let tries = 0; tries <= 3; tries++) {
-        this._check(t);
-        const o = await site.js('__mpi.fillColumnFilter("Price Node",' + JSON.stringify(node) + ')');
-        if (o && o.ok) {
-          this.h.log('price node filter set to ' + node + ' via ' + o.how);
-          await sleep(2000);
-          return;
+      if (open && open.ok) {
+        for (let tries = 0; tries <= 3; tries++) {
+          this._check(t);
+          const o = await site.js('__mpi.fillColumnFilter("Price Node",' + JSON.stringify(node) + ')');
+          if (o && o.ok) {
+            this.h.log('price node filter set to ' + node + ' via ' + o.how);
+            await sleep(2000);
+            return;
+          }
+          await sleep(800);
         }
-        await sleep(800);
       }
-      this.h.log('filter box not ready (round ' + (round + 1) + ') - opening the filter row again');
-      await sleep(1500);
+      this.h.log('filter row didn\'t open (round ' + (round + 1) + ') - clicking the funnel again');
+      await sleep(1000);
     }
+    // last ways: the page filter's Price Node list (it only fills in once opened); after that the
+    // rows are read anyway - the node's rows are used if they're on the page
     this.h.log('funnel filter box not found - trying the Price Node dropdown');
+    this.h.log('dropdown list: ' + JSON.stringify(await site.js('__mpi.loadNodeOptions()')));
+    await sleep(2500);
     const r = await site.js('__mpi.selectAndApply("Price Node",' + JSON.stringify(node) + ')');
     this.h.log('dropdown: ' + JSON.stringify(r));
-    await sleep(2000);
+    await sleep(2500);
   }
 
   /** Waits until the grid shows the node's rows. */

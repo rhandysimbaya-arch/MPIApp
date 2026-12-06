@@ -378,7 +378,6 @@ public class MainActivity extends AppCompatActivity implements SignInFlow.Host {
         int navy = 0xFF0F4271;
         m.add(0, 16, 2, "Price alert").setIcon(tinted(R.drawable.ic_bell, navy)).setShowAsAction(MenuItem.SHOW_AS_ACTION_NEVER);
         m.add(0, 17, 2, "Price history").setIcon(tinted(R.drawable.ic_list, navy)).setShowAsAction(MenuItem.SHOW_AS_ACTION_NEVER);
-        m.add(0, 19, 9, "Event log").setIcon(tinted(R.drawable.ic_list, navy)).setShowAsAction(MenuItem.SHOW_AS_ACTION_NEVER);
         m.add(0, 14, 3, "Switch to website view").setIcon(tinted(R.drawable.ic_swap, navy)).setShowAsAction(MenuItem.SHOW_AS_ACTION_NEVER);
         m.add(0, 10, 4, "DIPC LMPs").setIcon(tinted(R.drawable.ic_chart, navy)).setShowAsAction(MenuItem.SHOW_AS_ACTION_NEVER);
         m.add(0, 12, 5, "Change price node").setIcon(tinted(R.drawable.ic_place, navy)).setShowAsAction(MenuItem.SHOW_AS_ACTION_NEVER);
@@ -455,9 +454,6 @@ public class MainActivity extends AppCompatActivity implements SignInFlow.Host {
                 return true;
             case 17:
                 HistoryDialog.show(this);
-                return true;
-            case 19:
-                eventLogDialog();
                 return true;
             case 15:
                 setKeepOn(!prefs.getBoolean("keepOn", false));
@@ -615,31 +611,6 @@ public class MainActivity extends AppCompatActivity implements SignInFlow.Host {
     /** The built-in (weekday-aware) forecast on the chart. */
     private void showForecast(String node) {
         lmpScreen.setForecast(Forecast.forecast(LmpHistory.get(this, node)));
-    }
-
-    /** ⋮ → Event log: what the app did, newest last (for troubleshooting; can be copied). */
-    private void eventLogDialog() {
-        final String text = evText();
-        android.widget.TextView tv = new android.widget.TextView(this);
-        tv.setText(text.isEmpty() ? "(nothing yet)" : text);
-        tv.setTypeface(android.graphics.Typeface.MONOSPACE);
-        tv.setTextSize(11);
-        tv.setTextIsSelectable(true);
-        int p = (int) (16 * getResources().getDisplayMetrics().density);
-        tv.setPadding(p, p / 2, p, 0);
-        android.widget.ScrollView sv = new android.widget.ScrollView(this);
-        sv.addView(tv);
-        sv.post(() -> sv.fullScroll(android.view.View.FOCUS_DOWN)); // newest at the bottom
-        new com.google.android.material.dialog.MaterialAlertDialogBuilder(this)
-                .setTitle("Event log")
-                .setView(sv)
-                .setPositiveButton("Close", null)
-                .setNeutralButton("Copy", (d, w) -> {
-                    android.content.ClipboardManager cm = (android.content.ClipboardManager) getSystemService(CLIPBOARD_SERVICE);
-                    if (cm != null) cm.setPrimaryClip(android.content.ClipData.newPlainText("MPI UIP event log", text));
-                    Toast.makeText(this, "Event log copied", Toast.LENGTH_SHORT).show();
-                })
-                .show();
     }
 
     private void backfillNext() {
