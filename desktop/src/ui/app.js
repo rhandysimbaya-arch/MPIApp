@@ -63,7 +63,6 @@ $('btnLogout').onclick = () => dialog({
 $('btnMore').onclick = (e) => showMenu(e.currentTarget, [
   { icon: ICONS.bell, text: 'Price alert', run: priceAlertDialog },
   { icon: ICONS.list, text: 'Price history', run: historyDialog },
-  { icon: ICONS.chart, text: 'Forecast model', run: fcModelDialog },
   { icon: ICONS.chart, text: 'DIPC LMPs', run: () => mpi.send('open-lmp') },
   { icon: ICONS.place, text: 'Change price node', run: nodeDialog },
   { icon: ICONS.auto, text: 'Open LMPs after sign-in', check: state.autoLmp, run: () => mpi.send('set-flag', { key: 'autoLmp', on: !state.autoLmp }) },

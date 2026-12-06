@@ -52,7 +52,7 @@ final class LmpSettings {
 
     /** Show the website itself instead of the Android LMP screen. */
     /** Forecast model: "builtin" (weekday-aware) or IEMOP's Hour-Ahead Projection "HAP". */
-    static final String[] FC_MODELS = {"builtin", "HAP"}; // DAP / WAP code is in place; left out of the picker for now
+    static final String[] FC_MODELS = {"builtin"}; // HAP/DAP/WAP code is kept but off: reading projections moved the site off DIPC LMPs
 
     static String fcModel(Context c) {
         String m = prefs(c).getString("fcModel", "builtin");
