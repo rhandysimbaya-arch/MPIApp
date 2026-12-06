@@ -75,11 +75,15 @@ class Fetcher {
       for (let i = 0; i < 6 && !(here && here.ok); i++) {
         this._check(t);
         site.focusPage();
-        await site.js('__mpi.clickText(' + JSON.stringify(PROJ_PATH[1]) + ', true)');
-        await sleep(900);
-        const c = await site.js('__mpi.clickText(' + JSON.stringify(PROJ_PATH[2]) + ')');
-        this.h.log('projection: LMPs item ' + JSON.stringify(c));
-        await sleep(2500);
+        // click the tab like a person would (its drop-down lists LMPs), then click LMPs
+        const tab = await site.js('__mpi.whereText(' + JSON.stringify(PROJ_PATH[1]) + ')');
+        if (tab && tab.ok) await site.tap(tab.items[0].x, tab.items[0].y);
+        await sleep(1200);
+        const it = await site.js('__mpi.whereText(' + JSON.stringify(PROJ_PATH[2]) + ')');
+        this.h.log('projection: LMPs on screen ' + JSON.stringify(it));
+        if (it && it.ok) await site.tap(it.items[0].x, it.items[0].y);
+        else await site.js('__mpi.clickText(' + JSON.stringify(PROJ_PATH[2]) + ')');
+        await sleep(3000);
         here = await site.js('__mpi.isProjPage()');
       }
       this.h.site.focusApp();

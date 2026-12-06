@@ -23,6 +23,9 @@ interface SiteBridge {
 
     Handler handler();
 
+    /** A real finger tap at a page position (CSS pixels) in the current site window. */
+    void tap(float cssX, float cssY);
+
     /** Adds a line to the event log shown in Test connection and support details. */
     void log(String msg);
 }

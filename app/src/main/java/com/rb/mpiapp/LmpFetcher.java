@@ -133,13 +133,26 @@ final class LmpFetcher {
                 fail("projection page not found " + here);
                 return;
             }
-            site.js("__mpi.clickText(" + JSONObject.quote(PROJ_PATH[1]) + ", true)", h1 -> site.handler().postDelayed(() ->
-                    site.js("__mpi.clickText(" + JSONObject.quote(PROJ_PATH[2]) + ")", c -> {
-                        if (t != token) return;
-                        site.log("projection: LMPs item " + c);
-                        site.handler().postDelayed(() -> findProjLmps(run, tries + 1, t), 2500);
-                    }), 900));
+            // tap the tab like a finger would (its drop-down lists LMPs), then tap LMPs
+            site.js("__mpi.whereText(" + JSONObject.quote(PROJ_PATH[1]) + ")", tab -> {
+                if (t != token) return;
+                JSONObject ti = firstItem(tab);
+                if (ti != null) site.tap((float) ti.optDouble("x"), (float) ti.optDouble("y"));
+                site.handler().postDelayed(() -> site.js("__mpi.whereText(" + JSONObject.quote(PROJ_PATH[2]) + ")", it -> {
+                    if (t != token) return;
+                    site.log("projection: LMPs on screen " + it);
+                    JSONObject li = firstItem(it);
+                    if (li != null) site.tap((float) li.optDouble("x"), (float) li.optDouble("y"));
+                    else site.js("__mpi.clickText(" + JSONObject.quote(PROJ_PATH[2]) + ")", c -> { });
+                    site.handler().postDelayed(() -> findProjLmps(run, tries + 1, t), 3000);
+                }), 1200);
+            });
         });
+    }
+
+    private static JSONObject firstItem(JSONObject o) {
+        org.json.JSONArray a = o == null ? null : o.optJSONArray("items");
+        return a == null || a.length() == 0 ? null : a.optJSONObject(0);
     }
 
     /** The Run Time box starts at today 00:00: set it, choose the Market Run, Apply, then filter and read. */

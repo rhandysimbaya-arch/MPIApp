@@ -45,6 +45,12 @@ Both apps (Android + desktop) behave the same. Alarms stay on real data only.
 - So the app sets Run Time: HAP tries the newest runs (now−5 min, this hour, last hour) until the
   read reaches 25 minutes ahead; DAP/WAP use today's 00:00 run.
 
+- Projections LMPs page (user screenshots 16:30): crumb "Market Result > Market Projections Displays >
+  LMPs"; filters Market Run, Region, Price Node, Run Time, Apply; columns Run Time, Interval End,
+  Price Node, LMP [₱]; InLine filter row works for Price Node. HAP run 00:00 = 00:05…01:00.
+- Synthetic clicks on the LMPs menu item did nothing, so the app now taps the tab and the item with
+  real input events (Android touch, desktop mouse) at the positions `__mpi.whereText` reports.
+
 ## Not verified (no access)
 The Market Projections LMPs page layout. The first real read writes its grid headers and
 first rows to the event log ("projection: …") so it can be corrected from one screenshot.

@@ -206,6 +206,31 @@
     },
 
     // ---- navigation through the site's own menus (dojo menu bar / popup menus)
+    // Where items with this exact text are on screen (top-level CSS pixels, frames included), for
+    // a real tap from the app. Items in an open drop-down menu come first (prefer = 1st entry).
+    whereText: function (label) {
+      function norm(x) { return (x || '').toLowerCase().replace(/[^a-z0-9]/g, ''); }
+      var want = norm(label), ds = docs(), out = [], hidden = 0;
+      for (var k = 0; k < ds.length; k++) {
+        var ox = 0, oy = 0, w = ds[k].defaultView;
+        try { for (var f = w; f && f.frameElement; f = f.parent) { var fr = f.frameElement.getBoundingClientRect(); ox += fr.left; oy += fr.top; } } catch (e) {}
+        var els = ds[k].querySelectorAll('a,td,span,div,li,[role=menuitem]');
+        for (var i = 0; i < els.length; i++) {
+          var el = els[i];
+          if (norm(el.innerText || el.textContent) !== want) continue;
+          if (el.querySelector && [].some.call(el.children || [], function (c) { return norm(c.innerText || c.textContent) === want; })) continue; // innermost only
+          if (!vis(el)) { hidden++; continue; }
+          var r = el.getBoundingClientRect();
+          var menu = el.closest && el.closest('[role=menu],.dijitPopup,.dijitMenu,.dijitMenuPopup,ul,.menu,.dropdown');
+          out.push({ x: Math.round(ox + r.left + r.width / 2), y: Math.round(oy + r.top + r.height / 2), tag: el.tagName,
+            cls: String(el.className || '').substring(0, 40), menu: menu ? String(menu.className || menu.tagName).substring(0, 30) : '',
+            onclick: String(el.getAttribute('onclick') || el.getAttribute('href') || '').substring(0, 60) });
+        }
+      }
+      out.sort(function (a, b) { return ((b.menu ? 1 : 0) - (a.menu ? 1 : 0)) || (a.y - b.y); }); // menus, then top-most (tab bar above the page title)
+      return JSON.stringify({ ok: out.length > 0, items: out, hidden: hidden, vw: window.innerWidth });
+    },
+
     // hoverOnly: just point at it (opens a menu that drops down on hover, without navigating)
     clickText: function (label, hoverOnly) {
       function norm(x) { return (x || '').toLowerCase().replace(/[^a-z0-9]/g, ''); }

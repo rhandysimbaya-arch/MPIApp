@@ -160,6 +160,17 @@ class Site {
     }
   }
 
+  /** A real mouse click (with hover first) at a page position in CSS pixels. */
+  async tap(x, y) {
+    const wc = this.cur();
+    try {
+      wc.sendInputEvent({ type: 'mouseMove', x, y });
+      await new Promise((r) => setTimeout(r, 150));
+      wc.sendInputEvent({ type: 'mouseDown', x, y, button: 'left', clickCount: 1 });
+      wc.sendInputEvent({ type: 'mouseUp', x, y, button: 'left', clickCount: 1 });
+    } catch (e) { /* page closing */ }
+  }
+
   focusPage() {
     if (this.canFocus && !this.canFocus()) return; // the user is typing in an app menu or dialog
     try { this.cur().focus(); } catch (e) { /* closing */ }

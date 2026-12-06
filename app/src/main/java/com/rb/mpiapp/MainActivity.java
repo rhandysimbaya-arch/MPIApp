@@ -843,6 +843,22 @@ public class MainActivity extends AppCompatActivity implements SignInFlow.Host {
     // ------------------------------------------------------------------ SiteBridge (used by LmpFetcher)
 
     @Override
+    public void tap(float cssX, float cssY) {
+        WebView w = cur();
+        @SuppressWarnings("deprecation") float s = w.getScale(); // CSS px -> view px
+        float x = cssX * s, y = cssY * s;
+        long t = android.os.SystemClock.uptimeMillis();
+        android.view.MotionEvent down = android.view.MotionEvent.obtain(t, t, android.view.MotionEvent.ACTION_DOWN, x, y, 0);
+        android.view.MotionEvent up = android.view.MotionEvent.obtain(t, t + 80, android.view.MotionEvent.ACTION_UP, x, y, 0);
+        w.dispatchTouchEvent(down);
+        h.postDelayed(() -> {
+            w.dispatchTouchEvent(up);
+            down.recycle();
+            up.recycle();
+        }, 80);
+    }
+
+    @Override
     public void inject() {
         cur().evaluateJavascript(mpiJs, null);
     }
