@@ -3,7 +3,7 @@
 //  - the MPI website (Site) laid out at full size underneath, and
 //  - the app's own screen on top (login card, LMP dashboard, menus, alarm).
 // "Website view" shrinks the app's layer to its toolbar so the site shows.
-const { app, BrowserWindow, BrowserView, ipcMain, Menu, Notification, dialog, powerSaveBlocker, shell } = require('electron');
+const { app, BrowserWindow, BrowserView, ipcMain, Menu, Notification, dialog } = require('electron');
 const path = require('path');
 
 const store = require('./store');
@@ -12,7 +12,6 @@ const alerts = require('./alerts');
 const savedLogin = require('./savedlogin');
 const history = require('./history');
 const { forecast, backfillTargets, parseKey, key } = require('./forecast');
-const { fromProjection } = require('./projection');
 const { Site, BASE } = require('./site');
 const { SignIn } = require('./signin');
 const { Fetcher, LMP_PATH } = require('./fetcher');
@@ -28,7 +27,7 @@ let mode = 'login';            // 'login' | 'lmp' | 'web'
 let expanded = false;          // app layer temporarily full-size in website view (menus, dialogs)
 let lmpFlow = false, lmpRows = [], lmpUpdatedAt = 0, lastPath = null;
 let crashed = false; // debug only
-let ticker = null, keepAwakeId = null, alarmOn = false, pageGoneAt = 0, lastLostAt = 0;
+let ticker = null, alarmOn = false, pageGoneAt = 0, lastLostAt = 0;
 let sslAllowed = false, sslDialogOpen = false, certPicking = false;
 const events = [];
 
@@ -58,31 +57,20 @@ function layout() {
 
 function setMode(m) {
   mode = m;
-  send('mode', { mode: m, node: settings.priceNode(), webMode: settings.webMode() });
+  send('mode', { mode: m, node: settings.priceNode() });
   layout();
 }
 
-function homeMode() { return settings.webMode() ? 'web' : 'lmp'; }
-
 function menuState() {
   send('menu-state', {
-    webMode: settings.webMode(),
     autoLmp: store.get('autoLmp', true),
-    keepOn: store.get('keepOn', false),
     signedIn: !!(signIn && signIn.ready()),
     node: settings.priceNode(),
     nodes: settings.nodeList(),
     defaultNode: settings.DEFAULT_NODE,
     alerts: alerts.cfg(),
-    columns: alerts.LMP_COLUMNS,
-    fcModel: settings.fcModel()
+    columns: alerts.LMP_COLUMNS
   });
-}
-
-function applyKeepOn() {
-  const on = store.get('keepOn', false);
-  if (on && keepAwakeId === null) keepAwakeId = powerSaveBlocker.start('prevent-display-sleep');
-  if (!on && keepAwakeId !== null) { powerSaveBlocker.stop(keepAwakeId); keepAwakeId = null; }
 }
 
 const fmtClock = (ms) => new Date(ms - (ms % 60000)).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' });
@@ -92,7 +80,7 @@ const fmtClock = (ms) => new Date(ms - (ms % 60000)).toLocaleTimeString('en-US',
 function openLmp() {
   lmpFlow = true;
   lastPath = LMP_PATH;
-  setMode(homeMode());
+  setMode('lmp');
   send('lmp-loading', { msg: 'Opening DIPC LMPs...' });
   fetcher.open();
   scheduleTick();
@@ -144,47 +132,12 @@ const dayFails = {}; // a day whose reads keep returning nothing (e.g. older tha
 let backfillFails = 0;
 const dayOf = (ie) => require('./forecast').key(parseKey(ie) - 60000).slice(0, 10); // 00:00 belongs to the day before
 
-// ------------------------------------------------------------------ forecast model
-// HAP / DAP / WAP: IEMOP's Market Projections, read again after this long (they change slowly).
-const PROJ_EVERY = { HAP: 15 * 60000, DAP: 60 * 60000, WAP: 6 * 3600000 };
-let proj = null; // latest projection read { model, node, at, map: { key: value } }
-let projFailedAt = 0;
-
-/** { forecast, fcLabel } for the chosen model; falls back to the built-in model. */
-function currentForecast(node) {
-  const model = settings.fcModel(), hist = history.get(node);
-  if (model !== 'builtin') {
-    const fresh = proj && proj.model === model && proj.node === node && Date.now() - proj.at < 3 * PROJ_EVERY[model];
-    const f = fresh ? fromProjection(hist, proj.map, history.get(model + '|' + node)) : null;
-    if (f) return { forecast: f, fcLabel: model + ' forecast' };
-    return { forecast: forecast(hist), fcLabel: 'built-in forecast (' + model + ' not available yet)' };
-  }
-  return { forecast: forecast(hist), fcLabel: 'forecast' };
-}
-
-/** Reads the chosen projection when it is due. Returns true when it ran (it uses this minute's spare time). */
-async function projectionDue() {
-  const model = settings.fcModel(), node = settings.priceNode();
-  if (model === 'builtin') return false;
-  const due = !(proj && proj.model === model && proj.node === node && Date.now() - proj.at < PROJ_EVERY[model]);
-  if (!due || Date.now() - projFailedAt < 10 * 60000) return false; // after a failure wait 10 minutes
-  log('projection: reading ' + model + ' for ' + node);
-  const rows = await fetcher.readProjection(model);
-  if (rows === undefined) return true; // interrupted: try again next time
-  if (!rows || !rows.length) { projFailedAt = Date.now(); log('projection: ' + model + ' not available - using the built-in forecast'); return true; }
-  const map = {};
-  for (const r of rows) { const t = parseKey(r.time); if (!isNaN(t) && isFinite(r.fin)) map[key(t)] = r.fin; }
-  proj = { model, node, at: Date.now(), map };
-  history.add(model + '|' + node, rows); // its track record, for the bias
-  log('projection: saved ' + Object.keys(map).length + ' ' + model + ' intervals');
-  if (lmpRows.length) send('lmp-forecast', currentForecast(node));
-  return true;
-}
+/** The forecast for the chart (built-in weekday-aware model). */
+function currentForecast(node) { return { forecast: forecast(history.get(node)) }; }
 
 async function backfillNext() {
   if (!signIn.ready() || !lmpFlow || fetcher.busy || backfillFails >= 10 || mode === 'web') return; // not while the user watches the site
   if (settings.msToNextMinute() < 20000) return; // not enough time before the live refresh
-  if (await projectionDue()) return; // the projection read used this minute's spare time
   const node = settings.priceNode();
   const ie = backfillTargets(history.get(node)).find((x) => !tried.has(node + '|' + x) && (dayFails[node + '|' + dayOf(x)] || 0) < 3);
   if (!ie) return;
@@ -383,7 +336,7 @@ function createWindow() {
       menuState();
       if (first && store.get('autoLmp', true)) {
         log('auto-opening DIPC LMPs');
-        setMode(homeMode());
+        setMode('lmp');
         send('lmp-loading', { msg: 'Signed in. Opening DIPC LMPs...' });
         setTimeout(() => { if (signIn.ready()) openLmp(); }, 2000);
       } else setMode('web');
@@ -414,7 +367,6 @@ function createWindow() {
     win.show();
     debugShots();
   });
-  applyKeepOn();
   layout();
 }
 
@@ -425,13 +377,6 @@ ipcMain.on('login', (e, d) => {
   if (!d.remember) savedLogin.clear();
   else if (d.pass) savedLogin.save(d.pass);
   signIn.login(d.user, d.pass);
-});
-ipcMain.on('set-fc-model', (e, d) => {
-  settings.setFcModel(d.model);
-  projFailedAt = 0;
-  menuState();
-  if (lmpRows.length) send('lmp-forecast', currentForecast(settings.priceNode()));
-  toast('Forecast model: ' + (d.model === 'builtin' ? 'Built-in (weekday-aware)' : d.model));
 });
 ipcMain.on('get-history', (e) => { e.returnValue = history.all(); });
 ipcMain.on('history-export', async (e, d) => {
@@ -456,19 +401,8 @@ ipcMain.on('refresh', () => {
 ipcMain.on('website-home', () => { if (site.hasPopups()) goPath(['Status']); else { setMode('web'); site.load(BASE); } });
 ipcMain.on('show', (e, d) => setMode(d.mode === 'web' ? 'web' : (signIn.ready() ? 'lmp' : 'login')));
 ipcMain.on('set-node', (e, d) => { settings.setPriceNode(d.node); menuState(); if (signIn.ready()) openLmp(); });
-ipcMain.on('set-view', (e, d) => {
-  store.set('viewMode', d.web ? 'web' : 'android');
-  toast(d.web ? 'Website view on — LMPs still update every minute' : 'App view on');
-  if (signIn.ready()) {
-    if (d.web) setMode('web');
-    else if (!lmpRows.length && !fetcher.busy) openLmp();
-    else setMode('lmp');
-  }
-  menuState();
-});
 ipcMain.on('set-flag', (e, d) => {
   store.set(d.key, !!d.on);
-  if (d.key === 'keepOn') { applyKeepOn(); toast(d.on ? 'Screen will stay on while the app is open' : 'Screen can turn off normally'); }
   if (d.key === 'autoLmp') toast(d.on ? 'LMPs will open automatically after sign-in' : 'Auto-open turned off');
   menuState();
 });
@@ -512,7 +446,6 @@ ipcMain.on('site-menus', async () => {
   const o = await site.js('__mpi.menus()');
   send('message', { title: 'Site menu items', text: o && o.items && o.items.length ? o.items.map((i) => '• ' + i).join('\n') : 'No menu items visible.' });
 });
-ipcMain.on('open-external', (e, d) => shell.openExternal(d.url));
 
 // ------------------------------------------------------------------ debug screenshots (developer use only)
 
@@ -566,8 +499,6 @@ function debugShots() {
     ui.webContents.executeJavaScript("document.getElementById('alarm').classList.add('hidden'); historyDialog()");
   }, 9500);
   setTimeout(() => shot('6-history'), 10500);
-  setTimeout(() => ui.webContents.executeJavaScript('closeDialog(); fcModelDialog()'), 11000);
-  setTimeout(() => shot('7-fc-model'), 11800);
   const h = {};
   sample.forEach((r) => { h[r.time] = r.fin; });
   const fcSample = forecast(h);

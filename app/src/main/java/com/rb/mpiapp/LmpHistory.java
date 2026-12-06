@@ -25,7 +25,15 @@ final class LmpHistory {
     /** Price nodes that have saved history. */
     static List<String> nodes(Context c) {
         List<String> out = new java.util.ArrayList<>();
-        for (String k : prefs(c).getAll().keySet()) if (!k.contains("|")) out.add(k); // "HAP|node" = projections
+        SharedPreferences.Editor ed = null;
+        for (String k : prefs(c).getAll().keySet()) {
+            if (!k.contains("|")) out.add(k);
+            else { // old HAP projection data
+                if (ed == null) ed = prefs(c).edit();
+                ed.remove(k);
+            }
+        }
+        if (ed != null) ed.apply();
         return out;
     }
 

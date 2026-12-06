@@ -15,13 +15,12 @@ const datePart = (t) => { const i = (t || '').lastIndexOf(' '); return i > 0 ? t
 const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 
 let mode = 'login';
-let state = { webMode: false, autoLmp: true, keepOn: false, node: '14SRL_T1L1', nodes: [], alerts: {}, columns: [] };
+let state = { autoLmp: true, node: '14SRL_T1L1', nodes: [], alerts: {}, columns: [] };
 let rows = [];            // newest first
 let numericCols = [];
 let selected = -1;        // index into rows
 let fc = null;            // Final LMP forecast { points: [{ time, v, lo, hi }] } or null
 let fcSel = -1;           // selected forecast point
-let fcLabel = 'forecast'; // which model drew the dashed line
 let barMode = localStorage.getItem('bars') === '1';
 let formReady = false, hintTap = false;
 
@@ -145,7 +144,6 @@ mpi.on('lmp-data', (d) => {
   $('lmpStatus').classList.add('hidden');
   rows = d.rows;
   fc = d.forecast || null;
-  fcLabel = d.fcLabel || 'forecast';
   fcSel = -1;
   if (selected >= rows.length) selected = -1;
   $('info').textContent = d.info;
@@ -158,7 +156,7 @@ mpi.on('lmp-data', (d) => {
   }
   render(d.node);
 });
-mpi.on('lmp-forecast', (d) => { fc = d.forecast || null; fcLabel = d.fcLabel || 'forecast'; fcSel = -1; setBars(barMode); });
+mpi.on('lmp-forecast', (d) => { fc = d.forecast || null; fcSel = -1; setBars(barMode); });
 $('btnTry').onclick = () => mpi.send('open-lmp');
 $('btnSiteView').onclick = () => mpi.send('show', { mode: 'web' });
 $('btnChange').onclick = nodeDialog;
@@ -171,7 +169,7 @@ function setBars(b) {
   $('segLine').classList.toggle('on', !b);
   $('segBars').classList.toggle('on', b);
   $('chartTitle').textContent = b ? 'LMPs per interval'
-    : 'Final LMP per interval' + (fc ? '  •  dashed = ' + fcLabel + ', shaded = likely range' : '');
+    : 'Final LMP per interval' + (fc ? '  •  dashed = forecast, shaded = likely range' : '');
   $('legend').innerHTML = b ? numericCols.map((k, i) => '<span style="color:' + PALETTE[i % PALETTE.length] + '">■ ' + esc(k) + '</span>').join('') : '';
   drawChart();
 }
@@ -627,24 +625,4 @@ function historyDialog() {
       csv: 'Price Node,Interval End,Final LMP\n' + lines.join('\n') + '\n'
     });
   }
-}
-
-
-// ------------------------------------------------------------------ ⋮ → Forecast model
-function fcModelDialog() {
-  const models = [
-    ['builtin', 'Built-in (weekday-aware)', 'Recent trend plus how prices moved at this time on past days — the same weekday counts most. Uses only data already read.'],
-    ['HAP', 'HAP — Hour-Ahead Projection', "IEMOP's projection, read from Market Projections Displays about every 15 minutes."]
-  ];
-  const cur = state.fcModel || 'builtin';
-  dialog({
-    title: 'Forecast model', icon: ICONS.chart,
-    body: '<p>Choose what draws the dashed forecast line. If a projection can\'t be read, the built-in model is used and the chart says so.</p>'
-      + models.map(([v, t, d]) => '<label class="model"><input type="radio" name="fcm" value="' + v + '"' + (v === cur ? ' checked' : '') + '>'
-        + '<span><b>' + esc(t) + '</b><br><small>' + esc(d) + '</small></span></label>').join(''),
-    buttons: [{ text: 'Cancel' }, { text: 'Save', fill: true, run: () => {
-      const r = document.querySelector('input[name=fcm]:checked');
-      if (r) mpi.send('set-fc-model', { model: r.value });
-    } }]
-  });
 }

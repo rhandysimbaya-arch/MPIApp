@@ -13,6 +13,7 @@ let data = null;
 function load() {
   if (data) return data;
   try { data = JSON.parse(fs.readFileSync(file(), 'utf8')); } catch (e) { data = {}; }
+  for (const k of Object.keys(data)) if (k.includes('|')) delete data[k]; // old HAP projection data
   return data;
 }
 
@@ -38,11 +39,7 @@ function add(node, rows) {
   } catch (e) { /* best effort */ }
 }
 
-/** Saved Final LMP for every price node: { node: { key: value } } (projections, "HAP|node", left out). */
-function all() {
-  const out = {};
-  for (const k of Object.keys(load())) if (!k.includes('|')) out[k] = data[k];
-  return out;
-}
+/** Saved Final LMP for every price node: { node: { key: value } }. */
+function all() { return load(); }
 
 module.exports = { get, add, all };

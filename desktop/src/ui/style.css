@@ -211,8 +211,3 @@ body.mode-web #login, body.mode-web #lmp { display: none; }
 .hist-table { max-height: 230px; overflow-y: auto; margin-top: 8px; }
 .hist-table div { display: flex; justify-content: space-between; padding: 7px 8px; }
 .hist-table div:nth-child(odd) { background: #F4F6F9; }
-
-/* ⋮ → Forecast model */
-.model { display: flex; gap: 10px; align-items: flex-start; padding: 8px 4px; cursor: pointer; }
-.model input { margin-top: 3px; accent-color: var(--navy); }
-.model small { color: var(--gray); }

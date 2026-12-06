@@ -284,11 +284,8 @@ public class LmpScreen extends FrameLayout {
         btnOlder.setText(busy ? "Loading..." : "Load older intervals");
     }
 
-    private String fcLabel = "forecast";
-
-    /** Final LMP forecast for the next intervals (null or empty = none) and which model made it. Call before setData. */
-    public void setForecast(List<Forecast.Point> points, String label) {
-        fcLabel = label;
+    /** Final LMP forecast for the next intervals (null or empty = none). Call before setData. */
+    public void setForecast(List<Forecast.Point> points) {
         chart.fc.clear();
         if (points != null) chart.fc.addAll(points);
         chart.fcSel = -1;
@@ -345,7 +342,7 @@ public class LmpScreen extends FrameLayout {
         segBars.setBackground(barMode ? round(NAVY, 15) : null);
         segBars.setTextColor(barMode ? Color.WHITE : GRAY);
         chartTitle.setText(barMode ? "LMPs per interval"
-                : chart.fc.isEmpty() ? "Final LMP per interval" : "Final LMP  \u2022  dashed = " + fcLabel);
+                : chart.fc.isEmpty() ? "Final LMP per interval" : "Final LMP  \u2022  dashed = forecast");
         chips.removeAllViews();
         if (barMode) {
             for (int i = 0; i < numericCols.size(); i++) {

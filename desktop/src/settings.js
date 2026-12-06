@@ -23,7 +23,6 @@ function nodeList() {
   return out;
 }
 
-function webMode() { return store.get('viewMode', 'android') === 'web'; }
 
 const pad = (n) => String(n).padStart(2, '0');
 
@@ -37,11 +36,6 @@ function targetIntervalEnd(now = new Date()) {
 }
 
 /** Time until the next whole minute (hh:mm:00), plus a moment so the clock has ticked over. */
-/** Forecast model: 'builtin' (weekday-aware) or IEMOP's Market Projections 'HAP' | 'DAP' | 'WAP'. */
-const FC_MODELS = ['builtin']; // HAP/DAP/WAP code is kept but off: reading projections moved the site off DIPC LMPs
-function fcModel() { const m = store.get('fcModel', 'builtin'); return FC_MODELS.includes(m) ? m : 'builtin'; }
-function setFcModel(m) { store.set('fcModel', FC_MODELS.includes(m) ? m : 'builtin'); }
-
 function msToNextMinute() { return 60000 - (Date.now() % 60000) + 300; }
 
-module.exports = { DEFAULT_NODE, BUILT_IN_NODES, priceNode, setPriceNode, nodeList, webMode, targetIntervalEnd, msToNextMinute, FC_MODELS, fcModel, setFcModel };
+module.exports = { DEFAULT_NODE, BUILT_IN_NODES, priceNode, setPriceNode, nodeList, targetIntervalEnd, msToNextMinute };

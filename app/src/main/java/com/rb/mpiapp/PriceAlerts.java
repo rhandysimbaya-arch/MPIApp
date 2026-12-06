@@ -316,8 +316,4 @@ public final class PriceAlerts {
     static String fmt(double v) {
         return MONEY.format(v);
     }
-
-    static Locale locale() {
-        return Locale.US;
-    }
 }

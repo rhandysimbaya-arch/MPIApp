@@ -4,11 +4,9 @@
 // set Interval End and Apply -> filter Price Node with the grid's InLine filter -> read the rows.
 // Each run has a token; starting a new run cancels the old one.
 const settings = require('./settings');
-const { runTimes, coversAhead } = require('./projection');
 const parser = require('./parser');
 
 const LMP_PATH = ['Market Result', 'DIPC Output Displays', 'DIPC LMPs'];
-const PROJ_PATH = ['Market Result', 'Market Projections Displays', 'LMPs'];
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 class Cancelled extends Error {}
 
@@ -49,68 +47,6 @@ class Fetcher {
       return await this._readRows(node, t);
     } catch (e) {
       return e instanceof Cancelled ? undefined : null; // undefined = stopped for the live refresh, not a failure
-    } finally {
-      if (t === this.token) { this.busy = false; this.silent = false; this.kind = ''; }
-    }
-  }
-
-  /**
-   * Reads IEMOP's projection (run = 'HAP' | 'DAP' | 'WAP') for the price node from
-   * Market Projections Displays > LMPs. Returns parsed rows (value in .fin), null on failure,
-   * undefined when cancelled. The next live refresh opens DIPC LMPs again by itself.
-   */
-  async readProjection(run) {
-    this.busy = true;
-    this.busySince = Date.now();
-    this.silent = true;
-    this.kind = 'projection';
-    const t = ++this.token;
-    const site = this.h.site;
-    try {
-      // "Market Projections Displays" opens its Regional Summary page; its LMPs item shows in a
-      // drop-down when the tab is pointed at, so hover the tab and click LMPs (a few tries)
-      await this._walk(PROJ_PATH.slice(0, 2), t, 1500);
-      await sleep(2500);
-      let here = await site.js('__mpi.isProjPage()');
-      for (let i = 0; i < 6 && !(here && here.ok); i++) {
-        this._check(t);
-        site.focusPage();
-        // click the tab like a person would (its drop-down lists LMPs), then click LMPs
-        const tab = await site.js('__mpi.whereText(' + JSON.stringify(PROJ_PATH[1]) + ')');
-        if (tab && tab.ok) await site.tap(tab.items[0].x, tab.items[0].y);
-        await sleep(1200);
-        const it = await site.js('__mpi.whereText(' + JSON.stringify(PROJ_PATH[2]) + ')');
-        this.h.log('projection: LMPs on screen ' + JSON.stringify(it));
-        if (it && it.ok) await site.tap(it.items[0].x, it.items[0].y);
-        else await site.js('__mpi.clickText(' + JSON.stringify(PROJ_PATH[2]) + ')');
-        await sleep(3000);
-        here = await site.js('__mpi.isProjPage()');
-      }
-      this.h.site.focusApp();
-      if (!(here && here.ok)) { this.h.log('projection: page not found ' + JSON.stringify(here)); return null; }
-      // the Run Time box starts at today 00:00: try the newest runs that reach 25 minutes ahead
-      const node = settings.priceNode();
-      let best = null;
-      for (const rt of runTimes(run)) {
-        const f = await site.js('__mpi.setField("Run Time",' + JSON.stringify(rt) + ')');
-        const sel = await site.js('__mpi.selectAndApply("Market Run",' + JSON.stringify(run) + ')');
-        this.h.log('projection: ' + run + ' run ' + rt + ' ' + JSON.stringify(f && f.ok) + ' ' + JSON.stringify(sel));
-        this._check(t);
-        if (!(sel && sel.ok)) return null;
-        await sleep(3500);
-        await this._filterNode(node, t);
-        const g = await site.js('__mpi.grid(' + JSON.stringify(node) + ')');
-        if (g && g.rows) this.h.log('projection: columns ' + JSON.stringify(g.heads) + ' first ' + JSON.stringify(g.rows[0] || []).slice(0, 200));
-        let rows = null;
-        try { rows = await this._readRows(node, t); } catch (e) { if (e instanceof Cancelled) throw e; }
-        if (rows && rows.length) best = rows;
-        if (coversAhead(rows)) return rows;
-      }
-      return best;
-    } catch (e) {
-      if (e instanceof Cancelled) return undefined;
-      this.h.log('projection: ' + e.message);
-      return null;
     } finally {
       if (t === this.token) { this.busy = false; this.silent = false; this.kind = ''; }
     }
@@ -304,4 +240,4 @@ class Fetcher {
   }
 }
 
-module.exports = { Fetcher, LMP_PATH, PROJ_PATH };
+module.exports = { Fetcher, LMP_PATH };
