@@ -155,6 +155,7 @@ public class MainActivity extends AppCompatActivity implements SignInFlow.Host {
         }
 
         site = new SiteWeb(this, siteHost, h, prefs, web, webHost);
+        site.allowTyping(false); // the site gets the keyboard only in Website view
         cards = new CardsPanel(this, this);
         panel = new LoginPanel(this, prefs.getString("user", ""), loginActions);
         signIn = new SignInFlow(this);
@@ -765,6 +766,7 @@ public class MainActivity extends AppCompatActivity implements SignInFlow.Host {
 
     private void show(Screen s) {
         screen = s;
+        site.allowTyping(s == Screen.WEB);
         cards.setVisible(s == Screen.CARDS);
         lmpScreen.setVisibility(s == Screen.LMP ? View.VISIBLE : View.GONE);
         if (s == Screen.LMP) lmpScreen.bringToFront();

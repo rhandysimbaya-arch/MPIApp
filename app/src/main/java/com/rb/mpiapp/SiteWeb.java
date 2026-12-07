@@ -100,6 +100,27 @@ final class SiteWeb {
     }
 
     /** The window the user is looking at: the newest pop-up, or the main view. */
+    // The website may only take the keyboard in Website view: otherwise the app's own work on the
+    // page (setting the Interval End, the Price Node filter) focused its boxes and the keyboard popped up.
+    private boolean typing = false;
+
+    void allowTyping(boolean on) {
+        typing = on;
+        applyTyping(main);
+        for (WebView w : popups) applyTyping(w);
+        if (!on) {
+            android.view.inputmethod.InputMethodManager im =
+                    (android.view.inputmethod.InputMethodManager) act.getSystemService(android.content.Context.INPUT_METHOD_SERVICE);
+            if (im != null) im.hideSoftInputFromWindow(main.getWindowToken(), 0);
+        }
+    }
+
+    private void applyTyping(WebView w) {
+        w.setFocusable(typing);
+        w.setFocusableInTouchMode(typing);
+        if (!typing) w.clearFocus();
+    }
+
     WebView cur() {
         return popups.isEmpty() ? main : popups.get(popups.size() - 1);
     }
@@ -249,6 +270,7 @@ final class SiteWeb {
                 configure(pop);
                 container.addView(pop, new FrameLayout.LayoutParams(-1, -1));
                 popups.add(pop);
+                applyTyping(pop);
                 WebView.WebViewTransport t = (WebView.WebViewTransport) resultMsg.obj;
                 t.setWebView(pop);
                 resultMsg.sendToTarget();
