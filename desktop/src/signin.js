@@ -169,6 +169,15 @@ class SignIn {
     if (process.env.MPI_DEBUG_FLOW) this.h.log('poll ' + this.phase + ' ' + JSON.stringify(o));
     const app = !!(o && o.app), login = !!(o && o.login), err = (o && o.err) || '';
     const elapsed = Date.now() - this.phaseStart;
+    if (app && this.userSignedOut && this.phase !== 'LOGGING_IN' && this.phase !== 'WEB_LOGIN') {
+      // the user logged out: an MPI main page still showing is not a sign-in - log off there again
+      if (Date.now() - (this.logOffAgainAt || 0) > 20000) {
+        this.logOffAgainAt = Date.now();
+        this.h.log('still signed in on the site after Logout - logging off again');
+        this.signOut(true);
+      }
+      return;
+    }
     if (this.phase === 'CHECK') {
       if (app) this.signedIn();
       else {
@@ -197,6 +206,7 @@ class SignIn {
 
   signedIn() {
     this.autoTried = false; // a later session loss may sign in automatically again
+    this.userSignedOut = false;
     const first = this.phase !== 'READY';
     this.phase = 'READY';
     this.h.onSignedIn(first);

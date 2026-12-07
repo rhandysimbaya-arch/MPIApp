@@ -670,20 +670,24 @@ public class MainActivity extends AppCompatActivity implements SignInFlow.Host {
     }
 
     private long lastLostAt = 0;
+    private int netFails = 0; // in a row: a page that stays empty or broken gets a fresh sign-in
 
     /** A failed background refresh keeps the old data; a failed visible run shows the error with support details. */
     private void lmpFail(String msg, boolean silent) {
         // First check whether MPI ended the session (e.g. the same account signed in on another
         // device): then the only fix is signing in again, so go there instead of showing an error.
         js("__mpi.sessionLost()", o -> {
-            if (o != null && o.optBoolean("netError")) {
+            boolean net = o != null && o.optBoolean("netError");
+            netFails = net ? netFails + 1 : 0;
+            if (net && netFails < 2) {
                 ev("network problem on the MPI page - will retry");
                 showLmpFail(msg, true);
-            } else if (o != null && o.optBoolean("lost") && signIn.ready()
+            } else if (((o != null && o.optBoolean("lost")) || net) && signIn.ready()
                     && System.currentTimeMillis() - lastLostAt > 10 * 60000) {
                 // at most once per 10 minutes, so a page that never shows the menu can't cause a sign-in loop
                 lastLostAt = System.currentTimeMillis();
-                ev("MPI session ended (" + o.optString("why") + ") - back to sign-in");
+                ev("MPI session ended (" + (net ? "page stays empty or broken" : o.optString("why")) + ") - back to sign-in");
+                netFails = 0;
                 lmpRows.clear();
                 Toast.makeText(this, "Your MPI session ended (maybe MPI was signed in on another device). "
                         + (SavedLogin.on(this) ? "Signing back in automatically..." : "Please sign in again."), Toast.LENGTH_LONG).show();

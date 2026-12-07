@@ -27,7 +27,7 @@ let mode = 'login';            // 'login' | 'lmp' | 'web'
 let expanded = false;          // app layer temporarily full-size in website view (menus, dialogs)
 let lmpFlow = false, lmpRows = [], lmpUpdatedAt = 0, lastPath = null;
 let crashed = false; // debug only
-let ticker = null, alarmOn = false, pageGoneAt = 0, lastLostAt = 0;
+let ticker = null, alarmOn = false, pageGoneAt = 0, lastLostAt = 0, netFails = 0;
 let sslAllowed = false, sslDialogOpen = false, certPicking = false;
 const events = [];
 
@@ -168,13 +168,16 @@ async function backfillNext() {
 async function onFail(msg, silent) {
   // MPI ended the session (e.g. the same account signed in on another device): sign in again
   const lost = await site.js('__mpi.sessionLost()');
-  if (site.loadError || (lost && lost.netError)) {
+  const net = !!(site.loadError || (lost && lost.netError));
+  netFails = net ? netFails + 1 : 0; // in a row: a page that stays empty or broken gets a fresh sign-in
+  if (net && netFails < 2) {
     log('network problem on the MPI page (' + (site.loadError || (lost && lost.url)) + ') - will retry');
     silent = true;
-  } else if (lost && lost.lost && signIn.ready() && Date.now() - lastLostAt > 10 * 60000) {
+  } else if (((lost && lost.lost) || net) && signIn.ready() && Date.now() - lastLostAt > 10 * 60000) {
+    netFails = 0;
     // (at most once per 10 minutes, so a page that never shows the menu can't cause a sign-in loop)
     lastLostAt = Date.now();
-    log('MPI session ended (' + lost.why + ') - back to sign-in');
+    log('MPI session ended (' + (net ? 'page stays empty or broken' : lost.why) + ') - back to sign-in');
     lmpRows = [];
     send('message', { title: 'Signed out by MPI', text: 'Your MPI session ended — maybe MPI was signed in on another device or browser. '
       + (savedLogin.on() ? 'Signing back in automatically…' : 'Please sign in again.') });

@@ -167,16 +167,29 @@ final class SignInFlow {
 
     private void finishSignOut() {
         host.onSignedOut();
-        CookieManager.getInstance().removeAllCookies(null);
-        CookieManager.getInstance().flush();
-        WebStorage.getInstance().deleteAllData();
         host.panel().showChecking("Signing out...");
         phase = Phase.CHECK;
         phaseStart = System.currentTimeMillis();
         host.site().closeAllPopups();
         web().loadUrl("about:blank");
-        h.postDelayed(() -> web().loadUrl(BASE), 300);
-        schedulePoll(1800);
+        WebStorage.getInstance().deleteAllData();
+        // load the sign-in page only once the old session's cookies are really gone (removal is
+        // asynchronous; loading too early let MPI open the old session again)
+        CookieManager.getInstance().removeAllCookies(done -> {
+            CookieManager.getInstance().flush();
+            h.postDelayed(() -> web().loadUrl(BASE), 300);
+            schedulePoll(1800);
+        });
+    }
+
+    private long logOffAgainAt = 0;
+
+    /** After Logout the site still showed its main page: log off there and clear again (at most every 20 s). */
+    private void logOffAgain() {
+        if (System.currentTimeMillis() - logOffAgainAt < 20000) return;
+        logOffAgainAt = System.currentTimeMillis();
+        host.log("still signed in on the site after Logout - logging off again");
+        host.js("__mpi.logoff()", o -> h.postDelayed(this::finishSignOut, 2000));
     }
 
     // ------------------------------------------------------------------ page events
@@ -233,7 +246,9 @@ final class SignInFlow {
             boolean login = o != null && o.optBoolean("login");
             String err = o == null ? "" : o.optString("err", "");
             long elapsed = System.currentTimeMillis() - phaseStart;
-            if (phase == Phase.CHECK) {
+            if (app && userSignedOut && phase != Phase.LOGGING_IN && phase != Phase.WEB_LOGIN) {
+                logOffAgain(); // the user logged out: an MPI main page still showing is not a sign-in
+            } else if (phase == Phase.CHECK) {
                 if (app) {
                     signedIn();
                 } else {
@@ -279,6 +294,7 @@ final class SignInFlow {
 
     private void signedIn() {
         autoTried = false; // a later session loss may sign in automatically again
+        userSignedOut = false;
         boolean first = phase != Phase.READY;
         phase = Phase.READY;
         host.panel().clearPassword();
