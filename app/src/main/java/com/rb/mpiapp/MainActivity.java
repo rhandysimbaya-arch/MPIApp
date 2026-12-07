@@ -678,15 +678,17 @@ public class MainActivity extends AppCompatActivity implements SignInFlow.Host {
         // device): then the only fix is signing in again, so go there instead of showing an error.
         js("__mpi.sessionLost()", o -> {
             boolean net = o != null && o.optBoolean("netError");
+            // the site menu itself is missing after all retries: only a fresh sign-in brings it back
+            boolean menuGone = msg.startsWith("Couldn't find");
             netFails = net ? netFails + 1 : 0;
             if (net && netFails < 2) {
                 ev("network problem on the MPI page - will retry");
                 showLmpFail(msg, true);
-            } else if (((o != null && o.optBoolean("lost")) || net) && signIn.ready()
+            } else if (((o != null && o.optBoolean("lost")) || net || menuGone) && signIn.ready()
                     && System.currentTimeMillis() - lastLostAt > 10 * 60000) {
                 // at most once per 10 minutes, so a page that never shows the menu can't cause a sign-in loop
                 lastLostAt = System.currentTimeMillis();
-                ev("MPI session ended (" + (net ? "page stays empty or broken" : o.optString("why")) + ") - back to sign-in");
+                ev("MPI session ended (" + (net ? "page stays empty or broken" : menuGone ? "site menu missing" : o.optString("why")) + ") - back to sign-in");
                 netFails = 0;
                 lmpRows.clear();
                 Toast.makeText(this, "Your MPI session ended (maybe MPI was signed in on another device). "
@@ -710,7 +712,7 @@ public class MainActivity extends AppCompatActivity implements SignInFlow.Host {
         for (String line : evText().split("\n")) {
             String l = line.toLowerCase(Locale.ROOT);
             if (l.contains("filter") || l.contains("funnel") || l.contains("dropdown") || l.contains("price") || l.contains("menu")
-                    || l.contains("interval") || l.contains("dipc") || l.contains("refresh")) {
+                    || l.contains("interval") || l.contains("dipc") || l.contains("refresh") || l.contains("session") || l.contains("network")) {
                 log.append(line).append('\n');
             }
         }

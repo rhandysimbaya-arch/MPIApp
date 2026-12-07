@@ -518,6 +518,8 @@
         out.unshift('grid: kind=' + g.kind + ' ok=' + g.ok + ' heads=' + JSON.stringify(g.heads || []).substring(0, 120) + ' rows=' + (g.rows ? g.rows.length : 0)
           + (g.rows && g.rows[0] ? ' first=' + JSON.stringify(g.rows[0]).substring(0, 140) : ''));
       } catch (e) { out.unshift('grid err ' + e); }
+      var pg = ds.map(function (d) { return txt(d); }).join(' ');
+      out.unshift('page: ' + location.href + ' frames=' + ds.length + ' text="' + short(pg, 200) + '"');
       return JSON.stringify({ ok: true, text: out.slice(0, 40).join('\n') });
     },
 

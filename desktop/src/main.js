@@ -169,15 +169,16 @@ async function onFail(msg, silent) {
   // MPI ended the session (e.g. the same account signed in on another device): sign in again
   const lost = await site.js('__mpi.sessionLost()');
   const net = !!(site.loadError || (lost && lost.netError));
+  const menuGone = msg.startsWith("Couldn't find"); // site menu missing after all retries
   netFails = net ? netFails + 1 : 0; // in a row: a page that stays empty or broken gets a fresh sign-in
   if (net && netFails < 2) {
     log('network problem on the MPI page (' + (site.loadError || (lost && lost.url)) + ') - will retry');
     silent = true;
-  } else if (((lost && lost.lost) || net) && signIn.ready() && Date.now() - lastLostAt > 10 * 60000) {
+  } else if (((lost && lost.lost) || net || menuGone) && signIn.ready() && Date.now() - lastLostAt > 10 * 60000) {
     netFails = 0;
     // (at most once per 10 minutes, so a page that never shows the menu can't cause a sign-in loop)
     lastLostAt = Date.now();
-    log('MPI session ended (' + (net ? 'page stays empty or broken' : lost.why) + ') - back to sign-in');
+    log('MPI session ended (' + (net ? 'page stays empty or broken' : menuGone ? 'site menu missing' : lost.why) + ') - back to sign-in');
     lmpRows = [];
     send('message', { title: 'Signed out by MPI', text: 'Your MPI session ended — maybe MPI was signed in on another device or browser. '
       + (savedLogin.on() ? 'Signing back in automatically…' : 'Please sign in again.') });
@@ -189,7 +190,7 @@ async function onFail(msg, silent) {
     send('lmp-info', { text: 'Update failed — showing data from ' + fmtClock(lmpUpdatedAt) + '. Retrying next minute.' });
     return;
   }
-  const keep = events.filter((l) => /filter|funnel|dropdown|price|menu|interval|dipc|refresh/i.test(l)).join('\n');
+  const keep = events.filter((l) => /filter|funnel|dropdown|price|menu|interval|dipc|refresh|session|network/i.test(l)).join('\n');
   const d = await site.js('__mpi.diag(' + JSON.stringify(settings.priceNode()) + ')');
   send('lmp-error', { msg, details: keep + '\n\n' + ((d && d.text) || '(no page info)') });
 }
