@@ -110,6 +110,13 @@ public final class PriceAlerts {
                 seen.add(sKey);
                 continue;
             }
+            // only current data rings: older (or not yet due) intervals are history
+            long t = Forecast.parseKey(it.time), now = System.currentTimeMillis();
+            if (t < 0 || t < now - 90 * 60000L || t > now + 35 * 60000L) {
+                seen.add(pKey);
+                seen.add(sKey);
+                continue;
+            }
             String clock = it.time.contains(" ") ? it.time.substring(it.time.lastIndexOf(' ') + 1) : it.time;
             if (priceOn(c) && !Double.isNaN(cap) && !seen.contains(pKey)) {
                 double v = LmpScreen.num(it.cols.get(col));
