@@ -21,6 +21,17 @@
     var r = el.getBoundingClientRect();
     return r.width > 0 && r.height > 0;
   }
+  // MPI's "you were disconnected" notice: a visible Acknowledge button (acknowledgeDisconnection) over the page.
+  function ackNotice() {
+    var ds = docs();
+    for (var k = 0; k < ds.length; k++) {
+      var bs = ds[k].querySelectorAll('input[type=submit],input[type=button],button');
+      for (var i = 0; i < bs.length; i++) {
+        if (vis(bs[i]) && /acknowledgeDisconnection/.test(bs[i].getAttribute('onclick') || '')) return true;
+      }
+    }
+    return false;
+  }
   function txt(d) { return (d.body && d.body.innerText) || ''; }
   function setVal(el, v) {
     var win = el.ownerDocument.defaultView || window;
@@ -97,6 +108,7 @@
       var why = '';
       if (pwdField()) why = 'sign-in page';
       else if (/another instance of the application/i.test(flat)) why = 'another instance page';
+      else if (ackNotice()) why = 'disconnection notice';
       else if (!netError && !/market\s*result/i.test(flat)) why = 'no site menu';
       return JSON.stringify({ lost: !!why, netError: !why && netError, why: why, url: location.href, text: flat.substring(0, 160) });
     },
