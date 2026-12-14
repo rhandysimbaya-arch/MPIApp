@@ -7,6 +7,9 @@ const fs = require('fs');
 const path = require('path');
 
 const BASE = 'https://mpiuip.iemop.ph/mpi/logon.do';
+// backup sign-in address, used only while the original can't be reached (the original is always tried first)
+const FALLBACK = 'https://mpiuib.iemop.ph/mpi/logon.do';
+const isPrimaryLogon = (u) => { try { const a = new URL(u), b = new URL(BASE); return a.host === b.host && a.pathname.includes('/mpi/logon.do'); } catch (e) { return false; } };
 const PARTITION = 'persist:mpi';
 const mpiJs = fs.readFileSync(path.join(__dirname, 'assets', 'mpi.js'), 'utf8');
 
@@ -61,7 +64,7 @@ class Site {
     wc.on('did-start-loading', () => { this.loadError = ''; });
     // the site uses "leave this page?" handlers; never let them block a navigation or close
     wc.on('will-prevent-unload', (e) => e.preventDefault());
-    wc.on('dom-ready', () => { this.ev.log('page ready ' + wc.getURL()); this.ev.onPageFinished(wc); });
+    wc.on('dom-ready', () => { this.logonReady = true; this.ev.log('page ready ' + wc.getURL()); this.ev.onPageFinished(wc); });
     wc.on('did-finish-load', () => {
       this.ev.log('page finished ' + wc.getURL());
       wc.executeJavaScript(mpiJs).catch(() => {});
@@ -71,7 +74,9 @@ class Site {
       if (code === -3) return; // aborted by a new navigation
       this.ev.log('error ' + code + ' ' + desc + ' main=' + isMain + ' ' + url);
       if (isMain) this.loadError = "Can't load the site (" + desc + ').';
+      if (isMain) this._fallback(url, desc);
     });
+    wc.on('did-frame-navigate', (e, url, code, status, isMain) => { if (isMain && code >= 500) this._fallback(url, 'HTTP ' + code); });
     wc.on('page-title-updated', (e, t) => { if (wc === this.cur()) this.ev.onTitle(t || ''); });
     wc.on('destroyed', () => this._forget(v));
     // the page's renderer crashed or was killed: report it so the app can start over
@@ -135,7 +140,21 @@ class Site {
   stop() { try { this._mainView().webContents.stop(); } catch (e) { /* closing */ } }
 
   load(url) {
-    try { return this._mainView().webContents.loadURL(url || BASE).catch(() => {}); } catch (e) { return Promise.resolve(); }
+    url = url || BASE;
+    if (isPrimaryLogon(url)) { // no answer within 20 s counts as not accessible
+      this.logonReady = false;
+      clearTimeout(this._guard);
+      this._guard = setTimeout(() => { if (!this.logonReady) this._fallback(BASE, 'no answer in 20 s'); }, 20000);
+    }
+    try { return this._mainView().webContents.loadURL(url).catch(() => {}); } catch (e) { return Promise.resolve(); }
+  }
+
+  /** The original sign-in page failed: open the backup one. The original is tried first again next time. */
+  _fallback(url, why) {
+    if (!isPrimaryLogon(url)) return;
+    clearTimeout(this._guard);
+    this.ev.log('original site not accessible (' + why + ') - opening ' + FALLBACK);
+    try { this._mainView().webContents.loadURL(FALLBACK).catch(() => {}); } catch (e) { /* closing */ }
   }
 
   /** Makes sure mpi.js is loaded in the current window. */

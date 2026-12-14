@@ -85,6 +85,24 @@ final class SiteWeb {
     boolean committed = false;
     String pageTitle = "";
 
+    /** Backup sign-in address, used only while the original (SignInFlow.BASE) can't be reached. */
+    static final String FALLBACK = "https://mpiuib.iemop.ph/mpi/logon.do";
+    private Runnable logonGuard;
+
+    private static boolean isPrimaryLogon(String url) {
+        if (url == null) return false;
+        Uri u = Uri.parse(url);
+        return u.getHost() != null && u.getHost().equals(Uri.parse(SignInFlow.BASE).getHost())
+                && u.getPath() != null && u.getPath().contains("/mpi/logon.do");
+    }
+
+    /** The original sign-in page failed: open the backup one. The original is tried first again next time. */
+    private void tryFallback(WebView v, String url, String why) {
+        if (v != main || !isPrimaryLogon(url)) return;
+        host.log("original site not accessible (" + why + ") - opening " + FALLBACK);
+        h.post(() -> main.loadUrl(FALLBACK));
+    }
+
     SiteWeb(Activity act, Host host, Handler h, SharedPreferences prefs, WebView main, FrameLayout container) {
         this.act = act;
         this.host = host;
@@ -206,6 +224,11 @@ final class SiteWeb {
                 host.log((v == main ? "page started " : "popup page started ") + url);
                 if (v == cur()) committed = false;
                 loadError = "";
+                if (v == main && isPrimaryLogon(url)) { // no answer within 20 s counts as not accessible
+                    h.removeCallbacks(logonGuard);
+                    logonGuard = () -> { if (isPrimaryLogon(main.getUrl()) && main.getProgress() < 100) tryFallback(main, main.getUrl(), "no answer in 20 s"); };
+                    h.postDelayed(logonGuard, 20000);
+                }
                 host.onLoading(true, v.getProgress());
             }
 
@@ -214,12 +237,14 @@ final class SiteWeb {
                 host.log("visible " + url);
                 v.evaluateJavascript(host.pageScript(), null);
                 if (v == cur()) committed = true;
+                if (v == main && logonGuard != null) h.removeCallbacks(logonGuard);
             }
 
             @Override
             public void onReceivedError(WebView v, WebResourceRequest r, WebResourceError e) {
                 host.log("error " + e.getErrorCode() + " " + e.getDescription() + " main=" + r.isForMainFrame() + " " + r.getUrl());
                 if (r.isForMainFrame()) loadError = "Can't load the site (" + e.getDescription() + ").";
+                if (r.isForMainFrame()) tryFallback(v, r.getUrl().toString(), String.valueOf(e.getDescription()));
             }
 
             @Override
@@ -227,6 +252,7 @@ final class SiteWeb {
                 host.log("http " + e.getStatusCode() + " main=" + r.isForMainFrame());
                 if (r.isForMainFrame() && e.getStatusCode() >= 400) {
                     loadError = "The server replied with HTTP " + e.getStatusCode() + ".";
+                    if (e.getStatusCode() >= 500) tryFallback(v, r.getUrl().toString(), "HTTP " + e.getStatusCode());
                 }
             }
 
